@@ -34,7 +34,7 @@
     return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   }
 
-  function renderCalendarGrid(ym, days, filter, canEdit, onPickDay) {
+  function renderCalendarGrid(ym, days, filter, canEdit, onPickDay, schedules) {
     const parts = ym.split("-");
     const year = parseInt(parts[0], 10);
     const month = parseInt(parts[1], 10) - 1;
@@ -44,6 +44,8 @@
     const total = last.getDate();
     const today = todayYMD();
     const dows = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const schedSet = new Set();
+    (schedules || []).forEach(function (sch) { const d = Number(sch.day_of_week); if (!isNaN(d)) schedSet.add((d + 1) % 7); });
     let html = '<div class="att-cal-grid">';
     dows.forEach(function (d) { html += '<div class="att-cal-dow">' + d + "</div>"; });
     for (let i = 0; i < startDow; i++) html += '<div class="att-day void"></div>';
@@ -53,9 +55,11 @@
       const st = rec ? rec.status : "";
       const hidden = filter && filter !== "all" && st !== filter;
       const classes = ["att-day"];
+      const isSched = schedSet.size === 0 || schedSet.has(new Date(year, month, day).getDay());
+      classes.push(isSched ? "sched" : "no-sched");
       if (st) classes.push("status-" + st);
       if (ymd === today) classes.push("today");
-      if (canEdit) classes.push("editable");
+      if (canEdit && isSched) classes.push("editable");
       if (hidden) classes.push("void");
       const label = st ? st.charAt(0).toUpperCase() + st.slice(1) : "";
       html += '<div class="' + classes.join(" ") + '" data-cal-date="' + ymd + '" data-cal-status="' + esc(st) + '">';
@@ -219,7 +223,7 @@
         '</div>' +
       '</div>';
 
-      html += '<div id="wsCalGrid">' + (state.studentId ? renderCalendarGrid(state.month, state.days, state.filter, !!state.studentId, null) : '<div class="empty-state">Select a student to view their attendance calendar.</div>') + '</div>';
+      html += '<div id="wsCalGrid">' + (state.studentId ? renderCalendarGrid(state.month, state.days, state.filter, !!state.studentId, null, (state.info && state.info.schedules) || []) : '<div class="empty-state">Select a student to view their attendance calendar.</div>') + '</div>';
       html += '<div class="att-legend"><span><i class="att-dot present"></i>Present</span><span><i class="att-dot late"></i>Late</span><span><i class="att-dot absent"></i>Absent</span><span><i class="att-dot excused"></i>Excused</span></div>';
       if (canEdit) html += '<div class="muted small">Click a day to edit this student\'s attendance status.</div>';
       if (!isStaff) html += '<div class="muted small">Legend: green = present, yellow = late, red = absent, blue = excused. Click a day to send an excuse letter for that date.</div>';
@@ -315,7 +319,7 @@
 
       document.querySelectorAll("#wsCalGrid [data-cal-date]").forEach(function (cell) {
         cell.addEventListener("click", function () {
-          if (cell.classList.contains("void")) return;
+          if (cell.classList.contains("void") || cell.classList.contains("no-sched")) return;
           const ymd = cell.getAttribute("data-cal-date");
           const current = cell.getAttribute("data-cal-status") || "";
           if (isStaff) {

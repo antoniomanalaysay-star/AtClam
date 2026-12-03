@@ -162,6 +162,7 @@ CREATE TABLE IF NOT EXISTS classes(
     present_time TEXT DEFAULT '',
     late_time TEXT DEFAULT '',
     end_time TEXT DEFAULT '',
+    schedules TEXT DEFAULT '[]',
     created_at DOUBLE PRECISION NOT NULL
 );
 
@@ -516,6 +517,7 @@ def init_db() -> None:
         con.executescript(SCHEMA)
         # existing DBs created before excuse status existed
         con.execute("ALTER TABLE excuses ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending'")
+        con.execute("ALTER TABLE classes ADD COLUMN IF NOT EXISTS schedules TEXT NOT NULL DEFAULT '[]'")
         if not con.execute("SELECT 1 FROM users WHERE role='admin' LIMIT 1").fetchone():
             con.execute(
                 """INSERT INTO users(full_name,username,email,password_hash,role,
@@ -1397,6 +1399,8 @@ def class_public(c):
     keys = ("id", "code", "name", "description", "section", "instructor_id",
             "instructor_name", "present_time", "late_time", "end_time", "created_at")
     out = {k: c.get(k) for k in keys}
+    try: out["schedules"] = json.loads(c.get("schedules") or "[]")
+    except Exception: out["schedules"] = []
     out["student_count"] = count
     return out
 
@@ -1409,6 +1413,7 @@ class ClassIn(BaseModel):
     late_time: str = ""
     end_time: str = ""
     instructor_id: Optional[int] = None
+    schedules: list = []
 
 
 class AnnIn(BaseModel):
@@ -1420,6 +1425,17 @@ class JoinIn(BaseModel):
     code: str
 
 
+def sched_json(data):
+    out=[]
+    for sch in (data.schedules or []):
+        if not isinstance(sch, dict): continue
+        try: d=int(sch.get('day_of_week'))
+        except Exception: continue
+        if d<0 or d>6: continue
+        out.append({'day_of_week':d,'present_time':str(sch.get('present_time') or ''),'late_time':str(sch.get('late_time') or ''),'end_time':str(sch.get('end_time') or '')})
+    return json.dumps(out)
+
+
 def create_class_record(data: ClassIn, user: dict):
     if user["role"] == "admin":
         iid = data.instructor_id
@@ -1429,12 +1445,12 @@ def create_class_record(data: ClassIn, user: dict):
         cid = uuid.uuid4().hex[:12]
         con.execute(
             """INSERT INTO classes(id,code,name,description,section,instructor_id,
-               present_time,late_time,end_time,created_at)
-               VALUES(?,?,?,?,?,?,?,?,?,?)""",
+               present_time,late_time,end_time,schedules,created_at)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?)""",
             (cid, _class_code(), data.name.strip()[:80], data.description.strip()[:400],
              data.section.strip()[:40], iid,
              _time_val(data.present_time), _time_val(data.late_time), _time_val(data.end_time),
-             time.time()),
+             sched_json(data), time.time()),
         )
         row = con.execute(
             """SELECT c.*, u.full_name AS instructor_name FROM classes c
@@ -1453,9 +1469,9 @@ def update_class_record(cid, data: ClassIn, user: dict):
     with get_connection() as con, con:
         con.execute(
             """UPDATE classes SET name=?,description=?,section=?,instructor_id=?,
-               present_time=?,late_time=?,end_time=? WHERE id=?""",
+               present_time=?,late_time=?,end_time=?,schedules=? WHERE id=?""",
             (data.name.strip()[:80], data.description.strip()[:400], data.section.strip()[:40],
-             iid, _time_val(data.present_time), _time_val(data.late_time), _time_val(data.end_time), cid),
+             iid, _time_val(data.present_time), _time_val(data.late_time), _time_val(data.end_time), sched_json(data), cid),
         )
     return class_public(get_class(cid))
 
