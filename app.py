@@ -1893,7 +1893,8 @@ class ActiveIn(BaseModel):
 
 class UserIn(BaseModel):
     full_name: str
-    email: str
+    email: Optional[str] = None
+    gmail: Optional[str] = None
     role: str = "student"
     username: Optional[str] = None
     section: str = ""
@@ -1902,8 +1903,10 @@ class UserIn(BaseModel):
 
 
 class UserUpdateIn(BaseModel):
-    name: str
-    email: str
+    name: Optional[str] = None
+    full_name: Optional[str] = None
+    email: Optional[str] = None
+    gmail: Optional[str] = None
     role: str
     username: Optional[str] = None
     school_id: Optional[str] = None
@@ -1932,7 +1935,8 @@ def create_instructor(data: InstructorIn, admin: dict = Depends(require_role("ad
 
 @admin_router.post("/users", status_code=201)
 def create_user(data: UserIn, admin: dict = Depends(require_role("admin"))):
-    username = data.username or data.email.split("@", 1)[0]
+    email = (data.email or data.gmail or "").strip()
+    username = data.username or (email.split("@", 1)[0] if email else uuid.uuid4().hex[:12])
     password = data.password or "Attendance123"
     try:
         with get_connection() as con, con:
@@ -1941,7 +1945,7 @@ def create_user(data: UserIn, admin: dict = Depends(require_role("admin"))):
             cur = con.execute(
                 """INSERT INTO users(full_name,username,email,password_hash,role,school_id,section,created_at)
                    VALUES(?,?,?,?,?,?,?,?)""",
-                (data.full_name.strip()[:60], username[:40], validate_email(data.email),
+                (data.full_name.strip()[:60], username[:40], validate_email(email),
                  hash_password(validate_password(password)), data.role,
                  data.school_id or "", data.section or "", time.time()),
             )
@@ -1982,21 +1986,30 @@ def update_user(user_id: int, data: UserUpdateIn, admin: dict = Depends(require_
     target = get_user(user_id)
     if not target or target["role"] == "admin":
         raise HTTPException(status_code=404, detail="User not found")
-    if data.role not in ("instructor", "student"):
+    if data.role not in ("instructor", "student", "admin"):
         raise HTTPException(status_code=400, detail="Invalid role.")
+    # Accept name/full_name and email/gmail; keep existing values if omitted.
+    name = (data.name or data.full_name or target.get("full_name") or "").strip()[:60]
+    email = (data.email or data.gmail or target.get("email") or "").strip().lower()
+    if not name:
+        raise HTTPException(status_code=400, detail="Name is required.")
+    try:
+        email = validate_email(email)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     try:
         with get_connection() as con, con:
             username = (data.username or "").strip() or target["username"]
             con.execute(
                 """UPDATE users SET full_name=?,username=?,email=?,role=?,school_id=?,section=? WHERE id=?""",
-                (data.name.strip()[:60], username[:40], data.email.strip().lower(),
+                (name, username[:40], email,
                  data.role, data.school_id or "", data.section or "", user_id),
             )
             if data.password:
                 con.execute("UPDATE users SET password_hash=? WHERE id=?",
                             (hash_password(validate_password(data.password)), user_id))
             if target.get("student_id"):
-                con.execute("UPDATE students SET name=? WHERE id=?", (data.name.strip()[:60], target["student_id"]))
+                con.execute("UPDATE students SET name=? WHERE id=?", (name, target["student_id"]))
     except Exception as e:
         if "UNIQUE" in str(e).upper():
             raise HTTPException(status_code=409, detail="That email is already registered.")

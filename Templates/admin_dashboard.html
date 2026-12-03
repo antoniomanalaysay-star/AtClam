@@ -284,6 +284,7 @@
         '<div class="field"><label for="personRole">Role</label><div class="input-shell"><select id="personRole">' +
         '<option value="student"' + (role === 'student' ? ' selected' : '') + '>Student</option>' +
         '<option value="instructor"' + (role === 'instructor' ? ' selected' : '') + '>Instructor</option>' +
+        '<option value="admin"' + (role === 'admin' ? ' selected' : '') + '>Admin</option>' +
         '</select></div></div>' +
         '</div>' +
         '<div class="field-row">' +
@@ -309,13 +310,15 @@
               errorBox.hidden = true;
               const payload = {
                 full_name: byId('personName').value.trim(),
+                name: byId('personName').value.trim(),
                 username: byId('personUsername').value.trim(),
+                email: byId('personGmail').value.trim(),
                 gmail: byId('personGmail').value.trim(),
                 section: byId('personSection').value.trim(),
                 role: byId('personRole').value,
                 password: byId('personPassword').value
               };
-              if (!payload.full_name || !payload.username || !payload.gmail) {
+              if (!payload.full_name || !payload.username || !payload.email) {
                 errorText.textContent = 'Name, username and Gmail are required.';
                 errorBox.hidden = false;
                 return;
@@ -330,7 +333,7 @@
                 App.toast(editing ? 'Person updated.' : 'Person added.', 'success');
                 loadOverview();
               } else {
-                errorText.textContent = (result.data && result.data.error) || 'Could not save the person.';
+                errorText.textContent = (result.data && (result.data.error || result.data.detail)) || 'Could not save the person.';
                 errorBox.hidden = false;
               }
             }
