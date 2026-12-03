@@ -1,16 +1,16 @@
 # AtClam — Classroom Attendance System
 
 Classroom attendance system with a FastAPI backend, web templates, and a Flutter client.  
-**Landmark-only mode:** **MediaPipe FaceMesh** 478-point landmarks + OpenCV image processing; **SFace recognition and MiniFASNet anti-spoofing have been removed.** No ONNX model. No face-identity matching or attendance auto-marking; fast `POST /api/landmarks/frame`.
+**Smooth client-side landmarks + async SFace attendance.** **MediaPipe FaceMesh** runs **in-browser** (client-side, `requestAnimationFrame`, local smoothing); **SFace** recognition is **async/decoupled** server-side (`POST /api/recognize`) to mark attendance; **MiniFASNet anti-spoofing removed.** Fast no-DB `POST /api/landmarks/frame` + `GET /api/landmarks/mesh-layout`.
 
 ## Project layout
 
-- `app.py` — consolidated FastAPI backend (auth, classes, attendance, landmark scanner, web routes)
+- `app.py` — consolidated FastAPI backend (auth, classes, attendance, face recognition, scanner, web routes)
 - `Templates/` — web UI templates
 - `static/` — web static assets
 - `flutter_app/` — Flutter client
 - `data/` — local data (legacy SQLite DB, faces/avatars, secrets)
-- `models/` — (no ONNX model needed; MediaPipe FaceMesh is built in)
+- `models/` — ONNX model (SFace); MediaPipe FaceMesh built in
 - `database_transfer.sql` — PostgreSQL transfer/export SQL (schema + data + face blobs)
 
 ## Requirements
@@ -55,11 +55,11 @@ curl http://127.0.0.1:8000/health
 
 Expected fields include `model_ready`.
 
-## Face landmarks (landmark-only mode)
+## Face landmarks + async SFace
 
-- **MediaPipe FaceMesh** provides 478-point landmarks (+ OpenCV); `POST /api/landmarks/frame` is a fast no-DB landmark-only stream.
-- Blink + motion liveness still computed where applicable; **SFace recognition + MiniFASNet anti-spoofing removed**; no `onnxruntime`, no ONNX model.
-- Web + Flutter use `/api/landmarks/frame`; web smooths landmark motion. **No face-identity matching / attendance auto-marking.**
+- **MediaPipe FaceMesh** provides 478-point landmarks (+ OpenCV); web runs **client-side**; `POST /api/landmarks/frame` no-DB stream; `GET /api/landmarks/mesh-layout`.
+- **SFace** recognition restored, **async/decoupled** (`POST /api/recognize`); marks attendance; blink + motion liveness; **MiniFASNet removed**; no `onnxruntime`.
+- Face-photo enrollment restored. Web renders smoothly; **Flutter `/landmarks/frame` is server-side (not client-side MediaPipe).**
 
 ## Database transfer
 
