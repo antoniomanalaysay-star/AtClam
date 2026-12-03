@@ -1,0 +1,566 @@
+{% extends "auth_layout.html" %}
+{% from "_macros.html" import icon, password_toggle, star %}
+
+{% block title %}Create account &middot; AtClam{% endblock %}
+
+{% block shell_class %}register-shell{% endblock %}
+
+{% block hero_title %}Join the classroom<br><span>with your own workspace.</span>{% endblock %}
+{% block hero_description %}Get a personal attendance record and check in with your face. Instructor access is granted by an administrator.{% endblock %}
+
+{% block auth_content %}
+<style>
+  .face-thumbs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; max-width: 560px; margin-top: 12px; }
+  .face-thumbs[hidden] { display: none; }
+  .face-thumb { position: relative; aspect-ratio: 1 / 1; border-radius: 12px; overflow: hidden; border: 1px solid rgba(128,128,128,.35); background: rgba(128,128,128,.12); }
+  .face-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .face-thumb .face-thumb-n { position: absolute; left: 6px; top: 6px; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 600; background: rgba(0,0,0,.65); color: #fff; }
+  .face-thumb .face-thumb-x { position: absolute; right: 6px; top: 6px; width: 26px; height: 26px; border: 0; border-radius: 50%; cursor: pointer; font-size: 16px; line-height: 1; background: rgba(0,0,0,.65); color: #fff; }
+</style>
+<h1>Create your account</h1>
+<p class="subtitle">Tell us who you are. You&rsquo;ll go straight to your workspace.</p>
+
+<div id="registerError" class="flash error" hidden><span id="registerErrorText"></span></div>
+
+<form id="registerForm" class="register-form" autocomplete="on" data-reg-wizard data-reg-start-step="1">
+  <ol class="reg-steps reg-steps-3" aria-label="Registration progress">
+    <li class="reg-step" data-reg-marker="1">
+      <button type="button" class="reg-step-button" data-reg-goto="1" aria-label="Step 1: Account">
+        <span class="reg-step-star">{{ star(34, 'reg-step-1') }}</span>
+        <span class="reg-step-label">Account</span>
+      </button>
+    </li>
+    <li class="reg-step" data-reg-marker="2">
+      <button type="button" class="reg-step-button" data-reg-goto="2" aria-label="Step 2: Face">
+        <span class="reg-step-star">{{ star(34, 'reg-step-2') }}</span>
+        <span class="reg-step-label">Face</span>
+      </button>
+    </li>
+    <li class="reg-step" data-reg-marker="3">
+      <button type="button" class="reg-step-button" data-reg-goto="3" aria-label="Step 3: Review">
+        <span class="reg-step-star">{{ star(34, 'reg-step-3') }}</span>
+        <span class="reg-step-label">Review</span>
+      </button>
+    </li>
+  </ol>
+
+  <div class="reg-block" data-reg-step="1">
+    <h3>Account</h3>
+    <p class="reg-sub">Set up your student login. Need instructor access? An administrator can upgrade your account after you sign up.</p>
+
+    <div class="reg-grid cols-2">
+      <div class="field">
+        <label for="fullName">Full name</label>
+        <input id="fullName" name="full_name" type="text" autocomplete="name" placeholder="Juan Dela Cruz" required>
+      </div>
+
+      <div class="field">
+        <label for="username">Username</label>
+        <input id="username" name="username" type="text" autocomplete="username" placeholder="juandc" required>
+      </div>
+
+      <div class="field">
+        <label for="section">Section <span class="hint">(optional)</span></label>
+        <input id="section" name="section" type="text" placeholder="BSIT 3-A">
+      </div>
+
+      <div class="field">
+        <label for="gmail">Gmail / Email</label>
+        <input id="gmail" name="gmail" type="email" autocomplete="email" placeholder="you@gmail.com" required>
+      </div>
+
+      <div class="field">
+        <label for="password">Password</label>
+        <div class="password-wrap">
+          <input id="password" name="password" type="password" autocomplete="new-password" placeholder="At least 6 characters" required>
+          {{ password_toggle('password') }}
+        </div>
+      </div>
+
+      <div class="field">
+        <label for="confirmPassword">Confirm password</label>
+        <div class="password-wrap">
+          <input id="confirmPassword" name="password2" type="password" autocomplete="new-password" placeholder="Repeat your password" required>
+          {{ password_toggle('confirmPassword') }}
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="reg-block" data-reg-step="2">
+    <h3>Face registration</h3>
+    <p class="reg-sub">Provide 3 clear photos of your face. We check that all 3 are the same person before creating your account.</p>
+
+    <div id="studentFaceSection">
+      <div class="field">
+        <label>Face registration method</label>
+        <div class="role-picker" id="faceModePicker">
+          <button type="button" class="role-card selected" data-face-mode="camera">
+            {{ icon('camera', 20) }}
+            <span><strong>Capture photos</strong><span>Take 3 photos with camera</span></span>
+          </button>
+          <button type="button" class="role-card" data-face-mode="upload">
+            {{ icon('upload', 20) }}
+            <span><strong>Upload photos</strong><span>Choose 3 clear face photos</span></span>
+          </button>
+        </div>
+      </div>
+
+      <div id="cameraCapture">
+        <div id="signupCamera" class="camera-frame">
+          <img data-stream-src="{{ url_for('video') }}" alt="Live camera preview">
+          <div class="camera-overlay"><span class="live-dot"></span> <span>Live preview</span></div>
+        </div>
+
+        <div id="capturedFaceList" class="face-thumbs" hidden></div>
+
+        <div class="capture-controls">
+          <button type="button" class="btn" id="captureFaceBtn">
+            {{ icon('camera', 16) }}
+            <span id="captureFaceBtnText">Capture photo (1/3)</span>
+          </button>
+          <button type="button" class="btn btn-outline" id="retakeFaceBtn" hidden>
+            {{ icon('refresh', 16) }} Retake all
+          </button>
+          <span class="capture-hint" id="captureHint">Center one face in the frame, then capture photo 1 of 3.</span>
+        </div>
+      </div>
+
+      <div id="uploadFaceBlock" hidden>
+        <div class="field">
+          <label for="facePhoto">Face photos (select exactly 3)</label>
+          <input id="facePhoto" name="photos" type="file" multiple accept="image/png,image/jpeg,image/jpg,image/webp">
+          <span class="capture-hint" id="uploadCount">0 of 3 photos selected</span>
+        </div>
+        <div id="uploadPreviewList" class="face-thumbs" hidden></div>
+      </div>
+
+      <div id="studentFaceNote" class="info-banner">
+        {{ icon('camera', 18) }}
+        <span><strong>Capture photo:</strong> center one face in the frame and press <em>Capture photo</em> three times (slightly different angles help). All 3 must be the same person, with exactly one face visible and well-lit.</span>
+      </div>
+
+      <div id="uploadFaceNote" class="info-banner" hidden>
+        {{ icon('upload', 18) }}
+        <span><strong>Upload photo:</strong> choose 3 different clear photos of yourself, each with exactly one face. All 3 must be the same person. Uploaded photos do not go through live camera liveness checks.</span>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="reg-block" data-reg-step="3">
+    <h3>Review your details</h3>
+    <p class="reg-sub">Everything look right? Go back to change anything before you create your account.</p>
+
+    <dl class="kv reg-review">
+      <dt>Role</dt><dd data-review-role>&mdash;</dd>
+      <dt>Full name</dt><dd data-review-name>&mdash;</dd>
+      <dt>Username</dt><dd data-review-username>&mdash;</dd>
+      <dt>Section</dt><dd data-review-section>&mdash;</dd>
+      <dt>Gmail / Email</dt><dd data-review-email>&mdash;</dd>
+      <dt>Face</dt><dd data-review-face>&mdash;</dd>
+    </dl>
+  </div>
+
+  <div class="reg-nav">
+    <button type="button" class="btn btn-outline" data-reg-prev hidden>Back</button>
+    <span class="reg-step-count" data-reg-count aria-live="polite">Step 1 of 3</span>
+    <button type="button" class="btn" data-reg-next>Next</button>
+    <button type="submit" class="btn" id="registerBtn" data-reg-submit hidden>
+      <span id="registerBtnText">Create account</span>
+    </button>
+  </div>
+</form>
+
+<p class="switch">Already have an account? <a href="{{ url_for('login_page') }}">Log in</a></p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const STEP_TOTAL = 3;
+    const FACE_STEP = 2;
+    const role = 'student'; // everyone registers as a student; admins promote instructors
+    let faceMode = 'camera';
+    let currentStep = 1;
+    const PHOTOS_NEEDED = 3;
+    let capturedFaces = []; // [{ file, url }]
+    let uploadedFiles = [];
+    const regDone = {};
+    const form = document.getElementById('registerForm');
+    const errorBox = document.getElementById('registerError');
+    const errorText = document.getElementById('registerErrorText');
+    const button = document.getElementById('registerBtn');
+    const buttonText = document.getElementById('registerBtnText');
+    const studentFaceSection = document.getElementById('studentFaceSection');
+    const studentNote = document.getElementById('studentFaceNote');
+    const uploadFaceNote = document.getElementById('uploadFaceNote');
+    const signupCamera = document.getElementById('signupCamera');
+    const signupCameraImg = signupCamera ? signupCamera.querySelector('img[data-stream-src]') : null;
+    const cameraCapture = document.getElementById('cameraCapture');
+    const capturedFaceList = document.getElementById('capturedFaceList');
+    const captureFaceBtn = document.getElementById('captureFaceBtn');
+    const captureFaceBtnText = document.getElementById('captureFaceBtnText');
+    const retakeFaceBtn = document.getElementById('retakeFaceBtn');
+    const captureHint = document.getElementById('captureHint');
+    const uploadFaceBlock = document.getElementById('uploadFaceBlock');
+    const facePhoto = document.getElementById('facePhoto');
+    const uploadPreviewList = document.getElementById('uploadPreviewList');
+    const uploadCount = document.getElementById('uploadCount');
+    const stepEls = form.querySelectorAll('.reg-block[data-reg-step]');
+    const markers = form.querySelectorAll('.reg-step[data-reg-marker]');
+    const prevBtn = form.querySelector('[data-reg-prev]');
+    const nextBtn = form.querySelector('[data-reg-next]');
+    const countEl = form.querySelector('[data-reg-count]');
+
+    function showError(message) {
+      errorText.textContent = message;
+      errorBox.hidden = false;
+      if (typeof errorBox.scrollIntoView === 'function') {
+        errorBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+
+    function fieldValue(id) {
+      const field = document.getElementById(id);
+      return field ? field.value.trim() : '';
+    }
+
+    function renderThumbs(container, items, onRemove) {
+      container.innerHTML = '';
+      container.hidden = items.length === 0;
+      items.forEach(function (item, i) {
+        const cell = document.createElement('div');
+        cell.className = 'face-thumb';
+        const img = document.createElement('img');
+        img.src = item.url;
+        img.alt = 'Face photo ' + (i + 1);
+        const tag = document.createElement('span');
+        tag.className = 'face-thumb-n';
+        tag.textContent = String(i + 1);
+        const x = document.createElement('button');
+        x.type = 'button';
+        x.className = 'face-thumb-x';
+        x.setAttribute('aria-label', 'Remove photo ' + (i + 1));
+        x.textContent = '\u00d7';
+        x.addEventListener('click', function () { onRemove(i); });
+        cell.appendChild(img);
+        cell.appendChild(tag);
+        cell.appendChild(x);
+        container.appendChild(cell);
+      });
+    }
+
+    function clearCapturedFace() {
+      capturedFaces.forEach(function (c) { URL.revokeObjectURL(c.url); });
+      capturedFaces = [];
+    }
+
+    function clearUploads() {
+      uploadedFiles.forEach(function (u) { URL.revokeObjectURL(u.url); });
+      uploadedFiles = [];
+      facePhoto.value = '';
+    }
+
+    function removeCaptured(i) {
+      const gone = capturedFaces.splice(i, 1)[0];
+      if (gone) URL.revokeObjectURL(gone.url);
+      errorBox.hidden = true;
+      syncFaceModeUI();
+    }
+
+    function removeUploaded(i) {
+      const gone = uploadedFiles.splice(i, 1)[0];
+      if (gone) URL.revokeObjectURL(gone.url);
+      errorBox.hidden = true;
+      syncFaceModeUI();
+    }
+
+    function syncFaceModeUI() {
+      const isStudent = role === 'student';
+      studentFaceSection.hidden = !isStudent;
+      const cameraMode = isStudent && faceMode === 'camera';
+      const uploadMode = isStudent && faceMode === 'upload';
+      const full = capturedFaces.length >= PHOTOS_NEEDED;
+      cameraCapture.hidden = !cameraMode;
+      signupCamera.hidden = !cameraMode || full;
+      captureFaceBtn.hidden = full;
+      retakeFaceBtn.hidden = capturedFaces.length === 0;
+      captureFaceBtnText.textContent = 'Capture photo (' + Math.min(capturedFaces.length + 1, PHOTOS_NEEDED) + '/' + PHOTOS_NEEDED + ')';
+      captureHint.textContent = full
+        ? 'All 3 photos captured. Remove any you want to redo, or continue.'
+        : 'Center one face in the frame, then capture photo ' + (capturedFaces.length + 1) + ' of ' + PHOTOS_NEEDED + '.';
+      renderThumbs(capturedFaceList, capturedFaces, removeCaptured);
+      studentNote.hidden = !cameraMode;
+      uploadFaceBlock.hidden = !uploadMode;
+      uploadFaceNote.hidden = !uploadMode;
+      uploadCount.textContent = uploadedFiles.length + ' of ' + PHOTOS_NEEDED + ' photos selected';
+      renderThumbs(uploadPreviewList, uploadedFiles, removeUploaded);
+      if (cameraMode && currentStep === FACE_STEP && !full) {
+        App.mountStream(signupCameraImg);
+      } else if (signupCameraImg && signupCameraImg.hasAttribute('src')) {
+        signupCameraImg.removeAttribute('src');
+      }
+    }
+
+    async function captureFacePhoto() {
+      errorBox.hidden = true;
+      captureFaceBtn.disabled = true;
+      captureFaceBtnText.innerHTML = '<span class="spinner"></span> Capturing...';
+      try {
+        const response = await fetch('/capture?t=' + Date.now(), { cache: 'no-store' });
+        if (!response.ok) {
+          let detail = 'Camera not available.';
+          try {
+            const data = await response.json();
+            if (data && (data.error || data.detail)) detail = data.error || data.detail;
+          } catch (ignored) {}
+          throw new Error(detail);
+        }
+        const blob = await response.blob();
+        if (!blob || !blob.size) throw new Error('The captured photo was empty.');
+        if (capturedFaces.length >= PHOTOS_NEEDED) return;
+        const n = capturedFaces.length + 1;
+        capturedFaces.push({
+          file: new File([blob], 'capture' + n + '.jpg', { type: 'image/jpeg' }),
+          url: URL.createObjectURL(blob)
+        });
+        syncFaceModeUI();
+        App.toast('Photo ' + n + ' of ' + PHOTOS_NEEDED + ' captured.', 'success');
+      } catch (err) {
+        showError('Could not capture a photo. ' + (err && err.message ? err.message : 'Please try again.'));
+      } finally {
+        captureFaceBtn.disabled = false;
+        syncFaceModeUI();
+      }
+    }
+
+    function updateReview() {
+      let faceLabel = 'Not required';
+      if (role === 'student') {
+        if (faceMode === 'upload') {
+          faceLabel = uploadedFiles.length + ' uploaded photos';
+        } else {
+          faceLabel = capturedFaces.length + ' photos captured from camera';
+        }
+      }
+      const values = {
+        role: role === 'student' ? 'Student' : 'Instructor',
+        name: fieldValue('fullName'),
+        username: fieldValue('username'),
+        section: fieldValue('section'),
+        email: fieldValue('gmail'),
+        face: faceLabel
+      };
+      Object.keys(values).forEach(function (key) {
+        const target = form.querySelector('[data-review-' + key + ']');
+        if (target) target.textContent = values[key] || '\u2014';
+      });
+    }
+
+    function showStep(step) {
+      currentStep = Math.min(Math.max(step, 1), STEP_TOTAL);
+      stepEls.forEach(function (block) {
+        block.classList.toggle('is-active', Number(block.getAttribute('data-reg-step')) === currentStep);
+      });
+      markers.forEach(function (marker) {
+        const n = Number(marker.getAttribute('data-reg-marker'));
+        const done = !!regDone[n] || n < currentStep;
+        marker.classList.toggle('is-active', n === currentStep);
+        marker.classList.toggle('is-done', done);
+        marker.setAttribute('aria-current', n === currentStep ? 'step' : 'false');
+        const markerButton = marker.querySelector('button');
+        if (markerButton) {
+          markerButton.setAttribute('aria-label', (done ? 'Completed, ' : '') + 'Step ' + n + ': ' + marker.textContent.trim());
+        }
+      });
+      const progress = STEP_TOTAL > 1 ? (currentStep - 1) / (STEP_TOTAL - 1) : 1;
+      form.style.setProperty('--reg-progress', progress.toFixed(3));
+      if (countEl) countEl.textContent = 'Step ' + currentStep + ' of ' + STEP_TOTAL;
+      if (prevBtn) prevBtn.hidden = currentStep === 1;
+      if (nextBtn) nextBtn.hidden = currentStep === STEP_TOTAL;
+      if (button) button.hidden = currentStep !== STEP_TOTAL;
+      if (currentStep === STEP_TOTAL) updateReview();
+      syncFaceModeUI();
+    }
+
+    function validateAccount() {
+      const fullName = fieldValue('fullName');
+      const username = fieldValue('username');
+      const gmail = fieldValue('gmail');
+      const password = document.getElementById('password').value;
+      const password2 = document.getElementById('confirmPassword').value;
+
+      if (!fullName || !username || !gmail || !password) {
+        showError('Full name, username, Gmail and password are required.');
+        return false;
+      }
+      if (/\s/.test(username)) {
+        showError('Username cannot contain spaces.');
+        return false;
+      }
+      if (!gmail.includes('@')) {
+        showError('Please enter a valid Gmail/email address.');
+        return false;
+      }
+      if (password.length < 6) {
+        showError('Password must be at least 6 characters.');
+        return false;
+      }
+      if (password !== password2) {
+        showError('Passwords do not match.');
+        return false;
+      }
+      return true;
+    }
+
+    function validateFace() {
+      if (role !== 'student') return true;
+      if (faceMode === 'upload' && uploadedFiles.length !== PHOTOS_NEEDED) {
+        showError('Please choose exactly ' + PHOTOS_NEEDED + ' face photos (' + uploadedFiles.length + ' selected).');
+        return false;
+      }
+      if (faceMode === 'camera' && capturedFaces.length !== PHOTOS_NEEDED) {
+        showError('Please capture ' + PHOTOS_NEEDED + ' photos (' + capturedFaces.length + ' captured).');
+        return false;
+      }
+      return true;
+    }
+
+    document.querySelectorAll('#faceModePicker [data-face-mode]').forEach(function (card) {
+      card.addEventListener('click', function () {
+        const nextMode = card.getAttribute('data-face-mode');
+        errorBox.hidden = true;
+        if (nextMode !== faceMode) { clearCapturedFace(); clearUploads(); }
+        faceMode = nextMode;
+        document.querySelectorAll('#faceModePicker [data-face-mode]').forEach(function (item) {
+          item.classList.toggle('selected', item === card);
+        });
+        syncFaceModeUI();
+      });
+    });
+
+    facePhoto.addEventListener('change', function () {
+      errorBox.hidden = true;
+      const picked = Array.from(facePhoto.files || []);
+      if (picked.length === 0) return;
+      const room = PHOTOS_NEEDED - uploadedFiles.length;
+      if (picked.length > room) {
+        showError('You can only use ' + PHOTOS_NEEDED + ' photos. Extra files were ignored.');
+      }
+      picked.slice(0, Math.max(room, 0)).forEach(function (file) {
+        uploadedFiles.push({ file: file, url: URL.createObjectURL(file) });
+      });
+      facePhoto.value = ''; // allow picking the same file again after removing it
+      syncFaceModeUI();
+    });
+
+    if (captureFaceBtn) {
+      captureFaceBtn.addEventListener('click', captureFacePhoto);
+    }
+
+    if (retakeFaceBtn) {
+      retakeFaceBtn.addEventListener('click', function () {
+        errorBox.hidden = true;
+        clearCapturedFace();
+        syncFaceModeUI();
+      });
+    }
+
+    if (nextBtn) {
+      nextBtn.addEventListener('click', function () {
+        errorBox.hidden = true;
+        if (currentStep === 1 && !validateAccount()) return;
+        if (currentStep === FACE_STEP && !validateFace()) return;
+        regDone[currentStep] = true;
+        showStep(currentStep + 1);
+        form.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
+
+    if (prevBtn) {
+      prevBtn.addEventListener('click', function () {
+        errorBox.hidden = true;
+        showStep(currentStep - 1);
+      });
+    }
+
+    form.querySelectorAll('[data-reg-goto]').forEach(function (markerButton) {
+      markerButton.addEventListener('click', function () {
+        const target = Number(markerButton.getAttribute('data-reg-goto'));
+        if (!target || target === currentStep || target > STEP_TOTAL) return;
+        if (target < currentStep || regDone[target - 1] || target === 1) {
+          errorBox.hidden = true;
+          showStep(target);
+        }
+      });
+    });
+
+    form.classList.add('reg-stepped');
+    showStep(1);
+
+    form.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      errorBox.hidden = true;
+
+      if (currentStep !== STEP_TOTAL) {
+        if (currentStep === 1 && validateAccount()) {
+          regDone[1] = true;
+          showStep(2);
+        } else if (currentStep === FACE_STEP && validateFace()) {
+          regDone[FACE_STEP] = true;
+          showStep(STEP_TOTAL);
+        }
+        return;
+      }
+
+      if (!validateAccount()) {
+        showStep(1);
+        return;
+      }
+      if (!validateFace()) {
+        showStep(FACE_STEP);
+        return;
+      }
+
+      const fullName = fieldValue('fullName');
+      const username = fieldValue('username');
+      const section = fieldValue('section');
+      const gmail = fieldValue('gmail');
+      const password = document.getElementById('password').value;
+      const password2 = document.getElementById('confirmPassword').value;
+
+      button.disabled = true;
+      const isUpload = faceMode === 'upload';
+      const photoFiles = isUpload
+        ? uploadedFiles.map(function (u) { return u.file; })
+        : capturedFaces.map(function (c) { return c.file; });
+      const loadingMsg = photoFiles.length ? 'Verifying photos...' : 'Creating your account...';
+      buttonText.innerHTML = '<span class="spinner"></span> ' + loadingMsg;
+      if (photoFiles.length) App.toast('Checking that all 3 photos are the same person...', 'info');
+      const formData = new FormData();
+      formData.append('full_name', fullName);
+      formData.append('username', username);
+      formData.append('section', section);
+      formData.append('gmail', gmail);
+      formData.append('password', password);
+      formData.append('password2', password2);
+      formData.append('face_mode', isUpload ? 'upload' : 'capture');
+      photoFiles.forEach(function (f, i) {
+        formData.append('photos', f, f.name || ('photo' + (i + 1) + '.jpg'));
+      });
+      const result = await App.api('/register', { method: 'POST', body: formData });
+
+      button.disabled = false;
+      buttonText.textContent = 'Create account';
+
+      if (result.ok) {
+        App.toast('Account created. Opening your workspace...', 'success');
+        window.location.href = (result.data && result.data.redirect) || '/';
+      } else {
+        showError((result.data && result.data.error) || 'Sign up failed.');
+      }
+    });
+  })();
+</script>
+{% endblock %}

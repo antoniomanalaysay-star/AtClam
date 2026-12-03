@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Camera-Based Classroom Attendance</title>
+  <style>
+    /* Simple, clean layout */
+    body { font-family: Arial, sans-serif; margin: 0; background: #f5f7fb; color: #222; }
+    .wrap { max-width: 1100px; margin: 0 auto; padding: 20px; }
+    h1 { margin: 0 0 16px; font-size: 28px; }
+    h2 { margin: 0 0 10px; font-size: 18px; }
+    .grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 16px; }
+    .card { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 14px; margin-bottom: 16px; }
+    img.video { width: 100%; max-width: 100%; border-radius: 6px; border: 1px solid #ccc; background: #000; }
+    label { display: block; margin: 8px 0 4px; font-size: 14px; }
+    input, select { width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid #ccc; border-radius: 4px; background: #fff; }
+    button { padding: 8px 12px; border: none; border-radius: 4px; cursor: pointer; background: #2563eb; color: #fff; }
+    button:hover { background: #1d4ed8; }
+    button.danger { background: #dc2626; }
+    button.danger:hover { background: #b91c1c; }
+    button:disabled { opacity: 0.6; cursor: default; }
+    .row { display: flex; gap: 8px; margin-top: 10px; align-items: center; }
+    .msg { margin-top: 8px; font-size: 14px; min-height: 20px; }
+    .msg.ok { color: #166534; }
+    .msg.err { color: #b91c1c; }
+    .present { color: #166534; font-weight: bold; }
+    .absent { color: #b91c1c; font-weight: bold; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { padding: 8px; border-bottom: 1px solid #eee; text-align: left; }
+    th { background: #f8fafc; }
+    .small { color: #666; font-size: 13px; }
+    .topbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; gap: 10px; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+    .tab { background: #e5e7eb; color: #222; }
+    .tab.active { background: #2563eb; color: #fff; }
+    .badge { display: inline-block; padding: 1px 7px; border-radius: 10px; background: #eef2ff; color: #3730a3; font-size: 12px; text-transform: capitalize; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } .topbar { flex-direction: column; align-items: flex-start; } }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>Camera-Based Classroom Attendance System</h1>
+
+    {% if user %}
+      <!-- Dashboard: shown after login -->
+      <div class="topbar">
+        <div>Signed in as <strong>{{ user.username }}</strong> <span class="badge">{{ user.role }}</span></div>
+        <button class="danger" onclick="logout()">Log out</button>
+      </div>
+
+      <div class="grid">
+        <div>
+          <div class="card">
+            <h2>Live Camera</h2>
+            <img class="video" src="/video" alt="Live camera feed">
+            <p class="small">Green box = recognized user. Red box = unknown or detected spoof. Attendance is marked after a liveness challenge.</p>
+          </div>
+
+          {% if user.role == 'instructor' %}
+          <div class="card">
+            <h2>Attendance Control</h2>
+            <p class="small">Start the session, face the camera, and complete the liveness prompt. Stop ends it; Start again resets the session.</p>
+            <div class="row">
+              <button id="startAttendanceBtn" onclick="setAttendance('start')">Start Attendance</button>
+              <button id="stopAttendanceBtn" class="danger" onclick="setAttendance('stop')">Stop</button>
+              <button id="clearAttendanceBtn" onclick="clearTodayAttendance()">Clear Today</button>
+            </div>
+            <div id="attendanceStatus" class="msg">Loading...</div>
+          </div>
+          {% else %}
+          <div class="card">
+            <h2>Attendance</h2>
+            <p class="small">Your attendance is marked automatically when your instructor starts the session. Face the camera and complete the liveness prompt when asked.</p>
+          </div>
+          {% endif %}
+        </div>
+
+        <div>
+          <div class="card">
+            <h2>Today's Attendance</h2>
+            <table>
+              <thead>
+                <tr><th>Username</th><th>Gmail</th><th>Role</th><th>Status</th></tr>
+              </thead>
+              <tbody id="attendanceBody">
+                <tr><td colspan="4" class="small">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          {% if user.role == 'instructor' %}
+          <div class="card">
+            <h2>Registered Users</h2>
+            <table>
+              <thead>
+                <tr><th>Username</th><th>Gmail</th><th>Role</th><th>Action</th></tr>
+              </thead>
+              <tbody id="usersBody">
+                <tr><td colspan="4" class="small">Loading...</td></tr>
+              </tbody>
+            </table>
+          </div>
+          {% endif %}
+        </div>
+      </div>
+    {% else %}
+      <!-- Login / Sign Up -->
+      <div class="grid">
+        <div>
+          <div class="card">
+            <h2>Camera Preview</h2>
+            <img class="video" src="/video" alt="Camera preview">
+            <p class="small">For sign up, face the camera. The system captures 3 scans of one face and averages them into your face profile.</p>
+          </div>
+        </div>
+
+        <div>
+          <div class="card">
+            <div class="tabs">
+              <button id="loginTab" class="tab active" onclick="showAuthTab('login')">Login</button>
+              <button id="signupTab" class="tab" onclick="showAuthTab('signup')">Sign Up</button>
+            </div>
+
+            <div id="loginPanel">
+              <h2>Login</h2>
+              <label for="loginIdentifier">Username or Gmail</label>
+              <input id="loginIdentifier" type="text" placeholder="username or you@gmail.com">
+              <label for="loginPassword">Password</label>
+              <input id="loginPassword" type="password">
+              <div class="row">
+                <button onclick="login()">Login</button>
+              </div>
+              <div id="loginMsg" class="msg"></div>
+            </div>
+
+            <div id="signupPanel" style="display:none">
+              <h2>Sign Up</h2>
+              <label for="signupUsername">Username</label>
+              <input id="signupUsername" type="text">
+              <label for="signupGmail">Gmail</label>
+              <input id="signupGmail" type="email" placeholder="you@gmail.com">
+              <label for="signupPassword">Password</label>
+              <input id="signupPassword" type="password">
+              <label for="signupPassword2">Password (again)</label>
+              <input id="signupPassword2" type="password">
+              <label for="signupRole">Register as</label>
+              <select id="signupRole">
+                <option value="user">User</option>
+                <option value="instructor">Instructor</option>
+              </select>
+              <div class="row">
+                <button id="signupBtn" onclick="signup()">Create Account with Face</button>
+              </div>
+              <div id="signupMsg" class="msg"></div>
+              <p class="small">Face the camera. 3 scans are captured automatically when you click the button.</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    {% endif %}
+  </div>
+
+  <script>
+    const CURRENT_USER = {{ user|tojson }};
+
+    // Escape HTML to avoid injecting user-provided values
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+    }
+
+    // Show a message under the login or signup form
+    function setMsg(id, text, ok) {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.textContent = text;
+      el.className = 'msg ' + (ok ? 'ok' : 'err');
+    }
+
+    // Switch between the Login and Sign Up tabs
+    function showAuthTab(name) {
+      document.getElementById('loginPanel').style.display = name === 'login' ? 'block' : 'none';
+      document.getElementById('signupPanel').style.display = name === 'signup' ? 'block' : 'none';
+      document.getElementById('loginTab').classList.toggle('active', name === 'login');
+      document.getElementById('signupTab').classList.toggle('active', name === 'signup');
+    }
+
+    // Log in with username/gmail and password
+    async function login() {
+      const identifier = document.getElementById('loginIdentifier').value.trim();
+      const password = document.getElementById('loginPassword').value;
+      if (!identifier || !password) {
+        setMsg('loginMsg', 'Please enter your username/gmail and password.', false);
+        return;
+      }
+      setMsg('loginMsg', 'Logging in...', true);
+      try {
+        const res = await fetch('/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ identifier, password })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          location.reload();
+        } else {
+          setMsg('loginMsg', data.error || 'Login failed.', false);
+        }
+      } catch (e) {
+        setMsg('loginMsg', 'Network or server error: ' + e.message, false);
+      }
+    }
+
+    // Sign up: captures 3 face scans on the server and creates the account
+    async function signup() {
+      const username = document.getElementById('signupUsername').value.trim();
+      const gmail = document.getElementById('signupGmail').value.trim();
+      const password = document.getElementById('signupPassword').value;
+      const password2 = document.getElementById('signupPassword2').value;
+      const role = document.getElementById('signupRole').value;
+      const btn = document.getElementById('signupBtn');
+
+      if (!username || !gmail || !password) {
+        setMsg('signupMsg', 'Username, Gmail, and password are required.', false);
+        return;
+      }
+      if (!gmail.includes('@')) {
+        setMsg('signupMsg', 'Please enter a valid Gmail address.', false);
+        return;
+      }
+      if (password !== password2) {
+        setMsg('signupMsg', 'Passwords do not match.', false);
+        return;
+      }
+      if (password.length < 6) {
+        setMsg('signupMsg', 'Password must be at least 6 characters.', false);
+        return;
+      }
+
+      btn.disabled = true;
+      setMsg('signupMsg', 'Capturing 3 face scans... please face the camera.', true);
+      try {
+        const res = await fetch('/signup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ username, gmail, password, password2, role })
+        });
+        const data = await res.json();
+        if (data.ok) {
+          setMsg('signupMsg', 'Account created. Logging you in...', true);
+          location.reload();
+        } else {
+          setMsg('signupMsg', data.error || 'Sign up failed.', false);
+        }
+      } catch (e) {
+        setMsg('signupMsg', 'Network or server error: ' + e.message, false);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    // Log out and return to the login page
+    async function logout() {
+      try {
+        await fetch('/logout', { method: 'POST' });
+      } catch (e) {
+        // ignore
+      }
+      location.reload();
+    }
+
+    // Show the current attendance session status
+    function showAttendanceState(state) {
+      const el = document.getElementById('attendanceStatus');
+      if (!el) return;
+      el.textContent = state.message || '';
+      el.className = 'msg ' + (state.active ? 'ok' : 'err');
+      const start = document.getElementById('startAttendanceBtn');
+      const stop = document.getElementById('stopAttendanceBtn');
+      if (start) start.disabled = !!state.active;
+      if (stop) stop.disabled = !state.active;
+    }
+
+    // Poll the current attendance session
+    async function loadAttendanceSession() {
+      if (!CURRENT_USER) return;
+      try {
+        const res = await fetch('/api/attendance/session');
+        if (res.ok) showAttendanceState(await res.json());
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    // Start or stop the attendance session
+    async function setAttendance(action) {
+      try {
+        const res = await fetch('/api/attendance/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ action })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          const el = document.getElementById('attendanceStatus');
+          if (el) el.textContent = data.error || 'Request failed.';
+          return;
+        }
+        showAttendanceState(data);
+        loadAttendance();
+      } catch (e) {
+        const el = document.getElementById('attendanceStatus');
+        if (el) el.textContent = 'Network or server error: ' + e.message;
+      }
+    }
+
+    // Clear today's attendance after confirmation
+    async function clearTodayAttendance() {
+      if (!confirm("Delete all of today's attendance records? This cannot be undone.")) return;
+      try {
+        const res = await fetch('/api/attendance/clear', { method: 'POST' });
+        const data = await res.json();
+        if (!res.ok || !data.ok) {
+          alert(data.error || 'Clear failed.');
+          return;
+        }
+        loadAttendanceSession();
+        loadAttendance();
+      } catch (e) {
+        alert('Error: ' + e.message);
+      }
+    }
+
+    // Load today's attendance table
+    async function loadAttendance() {
+      if (!CURRENT_USER) return;
+      try {
+        const res = await fetch('/api/attendance');
+        const rows = await res.json();
+        const body = document.getElementById('attendanceBody');
+        if (!body) return;
+        if (!Array.isArray(rows)) {
+          body.innerHTML = '<tr><td colspan="4" class="small">Error loading attendance.</td></tr>';
+          return;
+        }
+        if (rows.length === 0) {
+          body.innerHTML = '<tr><td colspan="4" class="small">No users registered yet.</td></tr>';
+          return;
+        }
+        body.innerHTML = rows.map(r => {
+          const status = r.present
+            ? `<span class="present">Present</span> <span class="small">${escapeHtml(r.time_in)}</span>`
+            : '<span class="absent">Absent</span>';
+          return `<tr>
+            <td>${escapeHtml(r.username)}</td>
+            <td>${escapeHtml(r.gmail)}</td>
+            <td><span class="badge">${escapeHtml(r.role)}</span></td>
+            <td>${status}</td>
+          </tr>`;
+        }).join('');
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    // Load the registered users list (instructors only)
+    async function loadUsers() {
+      if (!CURRENT_USER || CURRENT_USER.role !== 'instructor') return;
+      try {
+        const res = await fetch('/api/users');
+        const rows = await res.json();
+        const body = document.getElementById('usersBody');
+        if (!body) return;
+        if (!Array.isArray(rows)) {
+          body.innerHTML = '<tr><td colspan="4" class="small">Instructors only.</td></tr>';
+          return;
+        }
+        if (rows.length === 0) {
+          body.innerHTML = '<tr><td colspan="4" class="small">No users registered yet.</td></tr>';
+          return;
+        }
+        body.innerHTML = rows.map(u => {
+          const self = u.id === CURRENT_USER.id;
+          const action = self
+            ? '<span class="small">You</span>'
+            : `<button class="danger" onclick="deleteUser(${u.id})">Delete</button>`;
+          return `<tr>
+            <td>${escapeHtml(u.username)}</td>
+            <td>${escapeHtml(u.gmail)}</td>
+            <td><span class="badge">${escapeHtml(u.role)}</span></td>
+            <td>${action}</td>
+          </tr>`;
+        }).join('');
+      } catch (e) {
+        console.error(e);
+      }
+    }
+
+    // Delete a user
+    async function deleteUser(id) {
+      if (!confirm('Delete this user and their attendance records?')) return;
+      try {
+        const res = await fetch('/api/users/' + id, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.ok) {
+          loadUsers();
+          loadAttendance();
+        } else {
+          alert(data.error || 'Delete failed.');
+        }
+      } catch (e) {
+        alert('Error: ' + e.message);
+      }
+    }
+
+    // Initial load and auto-refresh every 2 seconds
+    if (CURRENT_USER) {
+      loadAttendance();
+      loadUsers();
+      loadAttendanceSession();
+      setInterval(() => {
+        loadAttendance();
+        loadUsers();
+        loadAttendanceSession();
+      }, 2000);
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,300 @@
+{% extends "dashboard_layout.html" %}
+{% from "_macros.html" import icon, class_card %}
+
+{% block title %}Instructor workspace &middot; AtClam{% endblock %}
+{% block topbar_title %}My classes{% endblock %}
+
+{% block content %}
+<section class="page-section" data-page="classes" data-page-title="My classes">
+  <div>
+    <h1 class="page-title gradient-text">Instructor workspace</h1>
+    <p class="page-subtitle">Welcome back, {{ user.full_name or user.username }}. Create classes, share the code, post announcements and check attendance.</p>
+  </div>
+
+  <div class="section-card glass">
+    <div class="section-head">
+      <span class="section-bar"></span>
+      <h2 class="section-title">My classes</h2>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-tonal btn-sm" id="toggleCreateBtn">
+        {{ icon('plus', 14) }} <span>New class</span>
+      </button>
+    </div>
+    <hr class="section-divider">
+
+    <form class="inline-form" id="createClassForm" hidden>
+      <div class="field-row">
+        <div class="field">
+          <label for="className">Class name</label>
+          <div class="input-shell">{{ icon('class', 18) }}<input id="className" type="text" placeholder="e.g. Web Systems" required></div>
+        </div>
+        <div class="field">
+          <label for="classSection">Section</label>
+          <div class="input-shell">{{ icon('users', 18) }}<input id="classSection" type="text" value="General"></div>
+        </div>
+      </div>
+      <div class="field">
+        <label for="classDescription">Description <span class="hint">(optional)</span></label>
+        <div class="input-shell">{{ icon('info', 18) }}<input id="classDescription" type="text" placeholder="Short description"></div>
+      </div>
+      <div class="field">
+        <label>Attendance schedule <span class="hint">(pick days and times)</span></label>
+        <div id="classScheduleList" class="schedule-list"></div>
+        <button type="button" class="btn btn-outline btn-sm" id="addScheduleRowBtn" style="margin-top:8px">{{ icon('plus', 14) }} Add day &amp; time</button>
+        <p class="help">Add one or more days. Each day can have its own present/late/end time.</p>
+      </div>
+      <div class="error-banner" id="createError" hidden>{{ icon('warning', 16) }}<span id="createErrorText"></span></div>
+      <div><button type="submit" class="btn btn-primary" id="createBtn">Create class</button></div>
+    </form>
+
+    {% if classes %}
+    <div class="class-grid">
+      {% for c in classes %}
+      {{ class_card(c, user) }}
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state">No classes yet. Create one above and share its code with your students.</div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="page-section" data-page="camera" data-page-title="Live camera" hidden>
+  <div>
+    <h1 class="page-title gradient-text">Live camera</h1>
+    <p class="page-subtitle">Start a session, face the camera, and complete the liveness prompt to mark attendance.</p>
+  </div>
+
+  <div class="camera-grid">
+    <div class="section-card glass">
+      <div class="section-head">
+        <span class="section-bar"></span>
+        <h2 class="section-title">Camera feed</h2>
+      </div>
+      <hr class="section-divider">
+      <div class="camera-frame">
+        <video id="instructorCamera" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;display:block"></video>
+        <canvas id="attendanceOverlay" style="position:absolute;inset:0;width:100%;height:100%;display:none"></canvas>
+        <canvas id="attendanceCapture" style="display:none"></canvas>
+        <div class="camera-overlay"><span class="live-dot off" id="liveDot"></span> <span>Instructor camera</span></div>
+      </div>
+      <p class="camera-hint" style="margin-top:10px">Uses your device camera. Students are detected one by one; complete the liveness check to mark attendance.</p>
+      <div class="error-banner" id="cameraError" hidden style="margin-top:10px">{{ icon('warning', 16) }}<span id="cameraErrorText"></span></div>
+    </div>
+
+    <div class="section-card glass">
+      <div class="section-head">
+        <span class="section-bar"></span>
+        <h2 class="section-title">Attendance control</h2>
+      </div>
+      <hr class="section-divider">
+      <div class="camera-controls">
+        <div id="attendanceStatus" class="camera-status info-banner">Loading...</div>
+        <div class="field" style="margin:0">
+          <label for="attendanceClassSelect">Class for this session</label>
+          <div class="input-shell">
+            <select id="attendanceClassSelect"><option value="">Loading classes...</option></select>
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary" id="startAttendanceBtn">{{ icon('check', 16) }} Start attendance</button>
+        <button type="button" class="btn btn-danger-outline" id="stopAttendanceBtn">{{ icon('close', 16) }} Stop</button>
+        <button type="button" class="btn btn-outline" id="clearAttendanceBtn">{{ icon('trash', 16) }} Clear today</button>
+        <p class="camera-hint">Select a class, then start attendance. Recognized students will be marked present/late for that class based on its schedule.</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-card glass">
+    <div class="section-head">
+      <span class="section-bar"></span>
+      <h2 class="section-title">Today&rsquo;s attendance</h2>
+    </div>
+    <hr class="section-divider">
+    <div class="table-wrap">
+      <table class="records-table">
+        <thead><tr><th>Student</th><th>Username</th><th>Section</th><th>Status</th></tr></thead>
+        <tbody id="attendanceTableBody">
+          <tr><td colspan="4" class="empty-cell">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+<section class="page-section" data-page="profile" data-page-title="My profile" hidden>
+  <div>
+    <h1 class="page-title gradient-text">My profile</h1>
+    <p class="page-subtitle">Your account details and security settings.</p>
+  </div>
+
+  <div class="profile-grid">
+    <div class="profile-card glass">
+      <div class="profile-head">
+        <span class="avatar lg">{{ (user.full_name or user.username)|initials }}</span>
+        <div>
+          <div class="profile-name">{{ user.full_name or user.username }}</div>
+          <div class="profile-sub">{{ user.gmail }}</div>
+          <div style="margin-top:8px"><span class="pill pill-lime">{{ user.role|upper }}</span></div>
+        </div>
+      </div>
+      <hr class="section-divider">
+      <dl class="kv">
+        <dt>Full name</dt><dd>{{ user.full_name or '—' }}</dd>
+        <dt>Username</dt><dd>{{ user.username }}</dd>
+        <dt>Gmail / Email</dt><dd>{{ user.gmail }}</dd>
+        <dt>Section</dt><dd>{{ user.section or '—' }}</dd>
+        <dt>Face profile</dt><dd><span class="pill pill-muted">Not required for instructors</span></dd>
+      </dl>
+    </div>
+
+    <div class="profile-card glass">
+      <h2 class="section-title">Change password</h2>
+      <p class="muted small">Use at least 6 characters.</p>
+      <div class="error-banner" id="passwordError" hidden>{{ icon('warning', 16) }}<span id="passwordErrorText"></span></div>
+      <form id="passwordForm" class="auth-form" style="margin-top:0">
+        <div class="field">
+          <label for="currentPassword">Current password</label>
+          <div class="input-shell">{{ icon('lock', 18) }}<input id="currentPassword" type="password" autocomplete="current-password" required></div>
+        </div>
+        <div class="field">
+          <label for="newPassword">New password</label>
+          <div class="input-shell">{{ icon('key', 18) }}<input id="newPassword" type="password" autocomplete="new-password" required></div>
+        </div>
+        <div class="field">
+          <label for="confirmNewPassword">Confirm new password</label>
+          <div class="input-shell">{{ icon('lock', 18) }}<input id="confirmNewPassword" type="password" autocomplete="new-password" required></div>
+        </div>
+        <button type="submit" class="btn btn-primary" id="passwordBtn">Update password</button>
+      </form>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block page_scripts %}
+<script>
+  (function () {
+    const toggle = document.getElementById('toggleCreateBtn');
+    const form = document.getElementById('createClassForm');
+    const errorBox = document.getElementById('createError');
+    const errorText = document.getElementById('createErrorText');
+    const scheduleList = document.getElementById('classScheduleList');
+    const addScheduleBtn = document.getElementById('addScheduleRowBtn');
+    const DAYS = ['Monday','Tuesday','Wednesday','Thursday','Friday','Saturday','Sunday'];
+
+    function scheduleRow(data) {
+      const row = document.createElement('div');
+      row.className = 'schedule-row';
+      const dayOpts = DAYS.map(function (d, i) {
+        return '<option value="' + i + '"' + (Number(data.day_of_week) === i ? ' selected' : '') + '>' + d + '</option>';
+      }).join('');
+      row.innerHTML =
+        '<div><label>Day</label><div class="input-shell"><select data-sch="day">' + dayOpts + '</select></div></div>' +
+        '<div><label>Present</label><div class="input-shell"><input type="time" data-sch="present" value="' + (data.present_time || '08:00') + '"></div></div>' +
+        '<div><label>Late</label><div class="input-shell"><input type="time" data-sch="late" value="' + (data.late_time || '08:15') + '"></div></div>' +
+        '<div><label>End</label><div class="input-shell"><input type="time" data-sch="end" value="' + (data.end_time || '09:00') + '"></div></div>' +
+        '<button type="button" class="btn btn-danger-outline btn-sm" data-sch-remove title="Remove">&times;</button>';
+      row.querySelector('[data-sch-remove]').addEventListener('click', function () { row.remove(); });
+      return row;
+    }
+
+    function collectSchedules() {
+      return Array.from(scheduleList.querySelectorAll('.schedule-row')).map(function (row) {
+        return {
+          day_of_week: parseInt(row.querySelector('[data-sch="day"]').value, 10),
+          present_time: row.querySelector('[data-sch="present"]').value,
+          late_time: row.querySelector('[data-sch="late"]').value,
+          end_time: row.querySelector('[data-sch="end"]').value
+        };
+      });
+    }
+
+    addScheduleBtn.addEventListener('click', function () { scheduleList.appendChild(scheduleRow({day_of_week: 0, present_time:'08:00', late_time:'08:15', end_time:'09:00'})); });
+    // default one row
+    scheduleList.appendChild(scheduleRow({day_of_week: 0, present_time:'08:00', late_time:'08:15', end_time:'09:00'}));
+
+    toggle.addEventListener('click', function () {
+      form.hidden = !form.hidden;
+      toggle.classList.toggle('btn-tonal', form.hidden);
+      toggle.classList.toggle('btn-outline', !form.hidden);
+      toggle.querySelector('span').textContent = form.hidden ? 'New class' : 'Close';
+      if (!form.hidden) document.getElementById('className').focus();
+    });
+
+    form.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      errorBox.hidden = true;
+      const name = document.getElementById('className').value.trim();
+      if (!name) {
+        errorText.textContent = 'Give the class a name.';
+        errorBox.hidden = false;
+        return;
+      }
+      const schedules = collectSchedules();
+      const button = document.getElementById('createBtn');
+      const oldText = button.textContent;
+      button.disabled = true;
+      button.textContent = 'Creating class...';
+      const result = await App.api('/api/classes', {
+        method: 'POST',
+        body: {
+          name: name,
+          section: document.getElementById('classSection').value.trim() || 'General',
+          description: document.getElementById('classDescription').value.trim(),
+          present_time: schedules[0] ? schedules[0].present_time : '08:00',
+          late_time: schedules[0] ? schedules[0].late_time : '08:15',
+          end_time: schedules[0] ? schedules[0].end_time : '09:00',
+          schedules: schedules
+        }
+      });
+      button.disabled = false;
+      button.textContent = oldText;
+      if (result.ok) {
+        App.toast('Class created! Share its code with your students.', 'success');
+        setTimeout(function () { window.location.reload(); }, 350);
+      } else {
+        errorText.textContent = (result.data && result.data.error) || 'Could not create the class.';
+        errorBox.hidden = false;
+      }
+    });
+
+    const passwordForm = document.getElementById('passwordForm');
+    const passwordError = document.getElementById('passwordError');
+    const passwordErrorText = document.getElementById('passwordErrorText');
+    passwordForm.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      passwordError.hidden = true;
+      const current = document.getElementById('currentPassword').value;
+      const next = document.getElementById('newPassword').value;
+      const confirm = document.getElementById('confirmNewPassword').value;
+      if (next.length < 6) {
+        passwordErrorText.textContent = 'New password must be at least 6 characters.';
+        passwordError.hidden = false;
+        return;
+      }
+      if (next !== confirm) {
+        passwordErrorText.textContent = 'New passwords do not match.';
+        passwordError.hidden = false;
+        return;
+      }
+      const button = document.getElementById('passwordBtn');
+      const oldPwText = button.textContent;
+      button.disabled = true;
+      button.textContent = 'Updating...';
+      const result = await App.api('/api/profile/password', {
+        method: 'POST',
+        body: { current_password: current, new_password: next }
+      });
+      button.disabled = false;
+      button.textContent = oldPwText;
+      if (result.ok) {
+        App.toast('Password updated.', 'success');
+        passwordForm.reset();
+      } else {
+        passwordErrorText.textContent = (result.data && result.data.error) || 'Could not update the password.';
+        passwordError.hidden = false;
+      }
+    });
+  })();
+</script>
+{% endblock %}

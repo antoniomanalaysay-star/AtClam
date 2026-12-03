@@ -53,3 +53,10 @@ venv/
 /backend/data/
 /backend/dataset/
 /backend/tools/dataset/
+
+# Local runtime data, secrets and database dumps (never commit)
+/data/
+/database_transfer.sql
+
+# Flutter build output
+/flutter_app/build/

@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% from "_macros.html" import logo, icon %}
+
+{% block body_class %}app{% endblock %}
+
+{% block body %}
+<header class="topbar">
+  <button class="iconbtn" id="sideToggle" type="button" aria-label="Toggle menu">{{ icon('menu', 20) }}</button>
+  <a class="logo" href="{{ url_for('home') }}"><span class="dot"></span>AtClam</a>
+  <span class="crumb"><b id="topbarTitle">{% block topbar_title %}Workspace{% endblock %}</b></span>
+  <span class="tspace"></span>
+  <span class="pill">{{ user.role|upper }}</span>
+  <div class="menu">
+    <button class="me" type="button" data-drop aria-label="Account" aria-haspopup="true" aria-expanded="false">{{ (user.full_name or user.username)|initials }}</button>
+    <div class="drop" id="accountDrop">
+      <p class="who"><b>{{ user.full_name or user.username }}</b><small>{{ user.gmail }}</small></p>
+      <button type="button" data-page-target="profile">Profile</button>
+      <form method="post" action="{{ url_for('logout') }}"><button type="submit">Sign out</button></form>
+    </div>
+  </div>
+</header>
+
+<aside class="side" id="side">
+  {% if user.role == 'student' %}
+  <button type="button" class="nav-tile active" data-page-target="classes" data-page-title="My classes">
+    <span class="ini">{{ icon('class', 18) }}</span>My classes
+  </button>
+  <button type="button" class="nav-tile" data-page-target="profile" data-page-title="My profile">
+    <span class="ini">{{ icon('person', 18) }}</span>My profile
+  </button>
+  {% elif user.role == 'instructor' %}
+  <button type="button" class="nav-tile active" data-page-target="classes" data-page-title="My classes">
+    <span class="ini">{{ icon('class', 18) }}</span>My classes
+  </button>
+  <button type="button" class="nav-tile" data-page-target="camera" data-page-title="Live camera">
+    <span class="ini">{{ icon('video', 18) }}</span>Live camera
+  </button>
+  <button type="button" class="nav-tile" data-page-target="profile" data-page-title="My profile">
+    <span class="ini">{{ icon('person', 18) }}</span>My profile
+  </button>
+  {% else %}
+  <button type="button" class="nav-tile active" data-page-target="people" data-page-title="People &amp; classes">
+    <span class="ini">{{ icon('users', 18) }}</span>People &amp; classes
+  </button>
+  <button type="button" class="nav-tile" data-page-target="profile" data-page-title="My profile">
+    <span class="ini">{{ icon('person', 18) }}</span>My profile
+  </button>
+  {% endif %}
+
+  <div class="side-section">
+    <h4>Session</h4>
+    <form method="post" action="{{ url_for('logout') }}">
+      <button type="submit" class="nav-tile"><span class="ini">{{ icon('logout', 18) }}</span>Sign out</button>
+    </form>
+  </div>
+
+  <div class="status-card">
+    <span class="status-dot"></span>
+    <span>Attendance ready<br>Camera and calendars are active.</span>
+  </div>
+</aside>
+
+<main class="content">
+  {% block content %}{% endblock %}
+</main>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
+{% block page_scripts %}{% endblock %}
+{% endblock %}

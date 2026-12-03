@@ -1,0 +1,209 @@
+{% extends "dashboard_layout.html" %}
+{% from "_macros.html" import icon, class_card %}
+
+{% block title %}Student workspace &middot; AtClam{% endblock %}
+{% block topbar_title %}My classes{% endblock %}
+
+{% block content %}
+<section class="page-section" data-page="classes" data-page-title="My classes">
+  <div>
+    <h1 class="page-title gradient-text">Student workspace</h1>
+    <p class="page-subtitle">Join a class with its code, read announcements and track your attendance.</p>
+  </div>
+
+  {% if user.has_face %}
+  <div class="success-banner">
+    {{ icon('check', 18) }}
+    <span><strong>Your face is registered.</strong> During a live session, face the camera and complete the blink or head-turn check to be marked present.</span>
+  </div>
+  {% else %}
+  <div class="error-banner">
+    {{ icon('warning', 18) }}
+    <span><strong>No face scans yet.</strong> Ask your instructor or administrator to capture 3 face scans so the camera can recognize you.</span>
+  </div>
+  {% endif %}
+
+  <div class="section-card glass">
+    <div class="section-head">
+      <span class="section-bar"></span>
+      <h2 class="section-title">Today&rsquo;s attendance</h2>
+    </div>
+    <hr class="section-divider">
+    <div style="display:flex;flex-wrap:wrap;align-items:center;gap:12px">
+      {% if attendance_today and attendance_today.present %}
+        {% if attendance_today.status == 'late' %}
+        <span class="pill pill-warning">{{ icon('clock', 12) }} Late</span>
+        {% elif attendance_today.status == 'excused' %}
+        <span class="pill pill-gold">Excused</span>
+        {% else %}
+        <span class="pill pill-ok">{{ icon('check', 12) }} Present</span>
+        {% endif %}
+      <span class="muted">Marked at {{ attendance_today.time_in }}</span>
+      {% else %}
+      <span class="pill pill-danger">Absent</span>
+      <span class="muted">Attendance is marked automatically when your instructor starts a live session.</span>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="section-card glass">
+    <div class="section-head">
+      <span class="section-bar"></span>
+      <h2 class="section-title">My classes</h2>
+      <span class="spacer"></span>
+      <button type="button" class="btn btn-tonal btn-sm" id="toggleJoinBtn">
+        {{ icon('plus', 14) }} <span>Join a class</span>
+      </button>
+    </div>
+    <hr class="section-divider">
+
+    <div class="inline-form" id="joinForm" hidden>
+      <div class="inline-row">
+        <div class="field">
+          <label for="joinCode">Class code</label>
+          <div class="input-shell">
+            {{ icon('key', 18) }}
+            <input id="joinCode" type="text" placeholder="e.g. A1B2C3" maxlength="12" autocomplete="off">
+          </div>
+        </div>
+        <button type="button" class="btn btn-primary" id="joinBtn">Join class</button>
+      </div>
+      <div class="error-banner" id="joinError" hidden>{{ icon('warning', 16) }}<span id="joinErrorText"></span></div>
+    </div>
+
+    {% if classes %}
+    <div class="class-grid">
+      {% for c in classes %}
+      {{ class_card(c, user) }}
+      {% endfor %}
+    </div>
+    {% else %}
+    <div class="empty-state">No classes yet. Join one with a class code from your instructor.</div>
+    {% endif %}
+  </div>
+</section>
+
+<section class="page-section" data-page="profile" data-page-title="My profile" hidden>
+  <div>
+    <h1 class="page-title gradient-text">My profile</h1>
+    <p class="page-subtitle">Your account details and security settings.</p>
+  </div>
+
+  <div class="profile-grid">
+    <div class="profile-card glass">
+      <div class="profile-head">
+        <span class="avatar lg">{{ (user.full_name or user.username)|initials }}</span>
+        <div>
+          <div class="profile-name">{{ user.full_name or user.username }}</div>
+          <div class="profile-sub">{{ user.gmail }}</div>
+          <div style="margin-top:8px"><span class="pill pill-lime">{{ user.role|upper }}</span></div>
+        </div>
+      </div>
+      <hr class="section-divider">
+      <dl class="kv">
+        <dt>Full name</dt><dd>{{ user.full_name or '—' }}</dd>
+        <dt>Username</dt><dd>{{ user.username }}</dd>
+        <dt>Gmail / Email</dt><dd>{{ user.gmail }}</dd>
+        <dt>Section</dt><dd>{{ user.section or '—' }}</dd>
+        <dt>Face profile</dt><dd>{% if user.has_face %}<span class="pill pill-ok">Registered</span>{% else %}<span class="pill pill-warning">Not registered</span>{% endif %}</dd>
+      </dl>
+    </div>
+
+    <div class="profile-card glass">
+      <h2 class="section-title">Change password</h2>
+      <p class="muted small">Use at least 6 characters.</p>
+      <div class="error-banner" id="passwordError" hidden>{{ icon('warning', 16) }}<span id="passwordErrorText"></span></div>
+      <form id="passwordForm" class="auth-form" style="margin-top:0">
+        <div class="field">
+          <label for="currentPassword">Current password</label>
+          <div class="input-shell">{{ icon('lock', 18) }}<input id="currentPassword" type="password" autocomplete="current-password" required></div>
+        </div>
+        <div class="field">
+          <label for="newPassword">New password</label>
+          <div class="input-shell">{{ icon('key', 18) }}<input id="newPassword" type="password" autocomplete="new-password" required></div>
+        </div>
+        <div class="field">
+          <label for="confirmNewPassword">Confirm new password</label>
+          <div class="input-shell">{{ icon('lock', 18) }}<input id="confirmNewPassword" type="password" autocomplete="new-password" required></div>
+        </div>
+        <button type="submit" class="btn btn-primary" id="passwordBtn">Update password</button>
+      </form>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block page_scripts %}
+<script>
+  (function () {
+    const toggle = document.getElementById('toggleJoinBtn');
+    const joinForm = document.getElementById('joinForm');
+    const joinBtn = document.getElementById('joinBtn');
+    const joinError = document.getElementById('joinError');
+    const joinErrorText = document.getElementById('joinErrorText');
+
+    toggle.addEventListener('click', function () {
+      joinForm.hidden = !joinForm.hidden;
+      toggle.classList.toggle('btn-tonal', joinForm.hidden);
+      toggle.classList.toggle('btn-outline', !joinForm.hidden);
+      toggle.querySelector('span').textContent = joinForm.hidden ? 'Join a class' : 'Close';
+      if (!joinForm.hidden) document.getElementById('joinCode').focus();
+    });
+
+    joinBtn.addEventListener('click', async function () {
+      joinError.hidden = true;
+      const code = document.getElementById('joinCode').value.trim().toUpperCase();
+      if (!code) {
+        joinErrorText.textContent = 'Enter the class code.';
+        joinError.hidden = false;
+        return;
+      }
+      joinBtn.disabled = true;
+      const result = await App.api('/api/classes/join', { method: 'POST', body: { code: code } });
+      joinBtn.disabled = false;
+      if (result.ok) {
+        App.toast('Joined ' + ((result.data && result.data.name) || 'the class') + '!', 'success');
+        setTimeout(function () { window.location.reload(); }, 350);
+      } else {
+        joinErrorText.textContent = (result.data && result.data.error) || 'Could not join the class.';
+        joinError.hidden = false;
+      }
+    });
+
+    const passwordForm = document.getElementById('passwordForm');
+    const passwordError = document.getElementById('passwordError');
+    const passwordErrorText = document.getElementById('passwordErrorText');
+    passwordForm.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      passwordError.hidden = true;
+      const current = document.getElementById('currentPassword').value;
+      const next = document.getElementById('newPassword').value;
+      const confirm = document.getElementById('confirmNewPassword').value;
+      if (next.length < 6) {
+        passwordErrorText.textContent = 'New password must be at least 6 characters.';
+        passwordError.hidden = false;
+        return;
+      }
+      if (next !== confirm) {
+        passwordErrorText.textContent = 'New passwords do not match.';
+        passwordError.hidden = false;
+        return;
+      }
+      const button = document.getElementById('passwordBtn');
+      button.disabled = true;
+      const result = await App.api('/api/profile/password', {
+        method: 'POST',
+        body: { current_password: current, new_password: next }
+      });
+      button.disabled = false;
+      if (result.ok) {
+        App.toast('Password updated.', 'success');
+        passwordForm.reset();
+      } else {
+        passwordErrorText.textContent = (result.data && result.data.error) || 'Could not update the password.';
+        passwordError.hidden = false;
+      }
+    });
+  })();
+</script>
+{% endblock %}

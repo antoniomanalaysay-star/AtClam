@@ -1,0 +1,80 @@
+{% extends "auth_layout.html" %}
+{% from "_macros.html" import password_toggle %}
+
+{% block title %}Log in &middot; AtClam{% endblock %}
+
+{% block hero_title %}A camera-based<br><span>classroom, connected.</span>{% endblock %}
+{% block hero_description %}Face recognition at the door, a clean attendance record for every class, and one workspace for teachers and students.{% endblock %}
+
+{% block auth_content %}
+<h1>Welcome</h1>
+<p class="subtitle">Log in to continue.</p>
+
+<div id="loginError" class="flash error" hidden><span id="loginErrorText"></span></div>
+
+<form id="loginForm" autocomplete="on">
+  <label for="loginIdentifier">Username or Gmail</label>
+  <input id="loginIdentifier" name="identifier" type="text" autocomplete="username" placeholder="Username or email address" required>
+
+  <label for="loginPassword">Password</label>
+  <div class="password-wrap">
+    <input id="loginPassword" name="password" type="password" autocomplete="current-password" placeholder="Your password" required>
+    {{ password_toggle('loginPassword') }}
+  </div>
+
+  <div class="forgot">
+    <button type="button" id="forgotBtn">Forgot Password?</button>
+  </div>
+
+  <button type="submit" class="btn" id="loginBtn">
+    <span id="loginBtnText">Login</span>
+  </button>
+</form>
+
+<p class="switch">Need an account? <a href="{{ url_for('register_page') }}">Sign up</a></p>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  (function () {
+    const form = document.getElementById('loginForm');
+    const errorBox = document.getElementById('loginError');
+    const errorText = document.getElementById('loginErrorText');
+    const button = document.getElementById('loginBtn');
+    const buttonText = document.getElementById('loginBtnText');
+
+    function showError(message) {
+      errorText.textContent = message;
+      errorBox.hidden = false;
+    }
+
+    document.getElementById('forgotBtn').addEventListener('click', function () {
+      App.toast('Ask your administrator to reset your password.', 'info');
+    });
+
+    form.addEventListener('submit', async function (event) {
+      event.preventDefault();
+      errorBox.hidden = true;
+      const identifier = document.getElementById('loginIdentifier').value.trim();
+      const password = document.getElementById('loginPassword').value;
+      if (!identifier || !password) {
+        showError('Please enter your username/Gmail and password.');
+        return;
+      }
+      button.disabled = true;
+      buttonText.innerHTML = '<span class="spinner"></span> Logging in...';
+      const result = await App.api('/login', {
+        method: 'POST',
+        body: { identifier: identifier, password: password }
+      });
+      button.disabled = false;
+      buttonText.textContent = 'Login';
+      if (result.ok) {
+        window.location.href = (result.data && result.data.redirect) || '/';
+      } else {
+        showError((result.data && result.data.error) || 'Login failed.');
+      }
+    });
+  })();
+</script>
+{% endblock %}

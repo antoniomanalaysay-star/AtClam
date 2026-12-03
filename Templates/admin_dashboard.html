@@ -1,0 +1,608 @@
+{% extends "dashboard_layout.html" %}
+{% from "_macros.html" import icon %}
+
+{% block title %}Administration &middot; AtClam{% endblock %}
+{% block topbar_title %}People &amp; classes{% endblock %}
+
+{% block content %}
+<section class="page-section" data-page="people" data-page-title="People &amp; classes">
+  <div>
+    <h1 class="page-title gradient-text">Administration</h1>
+    <p class="page-subtitle">Manage instructors, students and every class in the system.</p>
+  </div>
+
+  <div class="stats">
+    <div class="stat-card">
+      <div>
+        <div class="stat-value" id="statInstructors">0</div>
+        <div class="stat-label">{{ icon('person', 14) }} Instructors</div>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div>
+        <div class="stat-value" id="statStudents">0</div>
+        <div class="stat-label">{{ icon('users', 14) }} Students</div>
+      </div>
+    </div>
+    <div class="stat-card">
+      <div>
+        <div class="stat-value" id="statClasses">0</div>
+        <div class="stat-label">{{ icon('class', 14) }} Classes</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-card glass records">
+    <div class="section-head">
+      <span class="section-bar"></span>
+      <h2 class="section-title">Records</h2>
+      <span class="spacer"></span>
+      <div class="search-shell">
+        <div class="input-shell">
+          {{ icon('search', 16) }}
+          <input id="adminSearch" type="search" placeholder="Search people or classes" autocomplete="off">
+        </div>
+      </div>
+    </div>
+    <hr class="section-divider">
+
+    <div class="records-toolbar">
+      <div class="tab-group" id="adminTabs">
+        <button type="button" class="tab-btn active" data-admin-tab="students">
+          Students <span class="tab-count" id="tabCountStudents">0</span>
+        </button>
+        <button type="button" class="tab-btn" data-admin-tab="instructors">
+          Instructors <span class="tab-count" id="tabCountInstructors">0</span>
+        </button>
+        <button type="button" class="tab-btn" data-admin-tab="classes">
+          Classes <span class="tab-count" id="tabCountClasses">0</span>
+        </button>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">
+        <button type="button" class="btn btn-primary btn-sm" id="addPersonBtn">
+          {{ icon('plus', 14) }} Add person
+        </button>
+        <button type="button" class="btn btn-tonal btn-sm" id="addClassBtn">
+          {{ icon('plus', 14) }} Add class
+        </button>
+      </div>
+    </div>
+
+    <div class="table-wrap">
+      <table class="records-table">
+        <thead id="recordsHead"></thead>
+        <tbody id="recordsBody">
+          <tr><td colspan="5" class="empty-cell">Loading records...</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</section>
+
+
+<section class="page-section" data-page="profile" data-page-title="My profile" hidden>
+  <div>
+    <h1 class="page-title gradient-text">My profile</h1>
+    <p class="page-subtitle">Your administrator account and security settings.</p>
+  </div>
+
+  <div class="profile-grid">
+    <div class="profile-card glass">
+      <div class="profile-head">
+        <span class="avatar lg">{{ (user.full_name or user.username)|initials }}</span>
+        <div>
+          <div class="profile-name">{{ user.full_name or user.username }}</div>
+          <div class="profile-sub">{{ user.gmail }}</div>
+          <div style="margin-top:8px"><span class="pill pill-lime">{{ user.role|upper }}</span></div>
+        </div>
+      </div>
+      <hr class="section-divider">
+      <dl class="kv">
+        <dt>Full name</dt><dd>{{ user.full_name or '—' }}</dd>
+        <dt>Username</dt><dd>{{ user.username }}</dd>
+        <dt>Gmail / Email</dt><dd>{{ user.gmail }}</dd>
+        <dt>Section</dt><dd>{{ user.section or '—' }}</dd>
+        <dt>Face profile</dt><dd><span class="pill pill-muted">Not required for administrators</span></dd>
+      </dl>
+    </div>
+
+    <div class="profile-card glass">
+      <h2 class="section-title">Change password</h2>
+      <p class="muted small">Use at least 6 characters.</p>
+      <div class="error-banner" id="passwordError" hidden>{{ icon('warning', 16) }}<span id="passwordErrorText"></span></div>
+      <form id="passwordForm" class="auth-form" style="margin-top:0">
+        <div class="field">
+          <label for="currentPassword">Current password</label>
+          <div class="input-shell">{{ icon('lock', 18) }}<input id="currentPassword" type="password" autocomplete="current-password" required></div>
+        </div>
+        <div class="field">
+          <label for="newPassword">New password</label>
+          <div class="input-shell">{{ icon('key', 18) }}<input id="newPassword" type="password" autocomplete="new-password" required></div>
+        </div>
+        <div class="field">
+          <label for="confirmNewPassword">Confirm new password</label>
+          <div class="input-shell">{{ icon('lock', 18) }}<input id="confirmNewPassword" type="password" autocomplete="new-password" required></div>
+        </div>
+        <button type="submit" class="btn btn-primary" id="passwordBtn">Update password</button>
+      </form>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block page_scripts %}
+<script>
+  (function () {
+    let overview = { instructors: [], students: [], classes: [], stats: { instructors: 0, students: 0, classes: 0 } };
+    let activeTab = 'students';
+    let query = '';
+    let searchTimer = null;
+
+    const esc = App.escapeHtml;
+
+    function byId(id) { return document.getElementById(id); }
+
+    function personById(id) {
+      return overview.students.concat(overview.instructors).find(function (p) {
+        return String(p.id) === String(id);
+      });
+    }
+
+    function classById(id) {
+      return overview.classes.find(function (c) { return String(c.id) === String(id); });
+    }
+
+    function identity(name, sub) {
+      return '<div class="identity">' +
+        '<span class="avatar">' + esc(App.initials(name)) + '</span>' +
+        '<div class="identity-text">' +
+        '<div class="identity-name">' + esc(name) + '</div>' +
+        '<div class="identity-sub">' + esc(sub || '') + '</div>' +
+        '</div></div>';
+    }
+
+    function sectionPill(section) {
+      return section
+        ? '<span class="pill">' + esc(section) + '</span>'
+        : '<span class="hint">&mdash;</span>';
+    }
+
+    function tableHead() {
+      if (activeTab === 'classes') {
+        return '<tr><th>Class</th><th>Code</th><th>Instructor</th><th>Students</th><th>Schedule</th><th>Actions</th></tr>';
+      }
+      return '<tr><th>Name</th><th>Username</th><th>Section</th><th>Face</th><th>Actions</th></tr>';
+    }
+
+    function matches(row, fields) {
+      if (!query) return true;
+      const haystack = fields.join(' ').toLowerCase();
+      return haystack.indexOf(query) !== -1;
+    }
+
+    function personRow(person) {
+      const face = person.role === 'student'
+        ? (person.has_face
+          ? '<span class="pill pill-ok">Enrolled</span>'
+          : '<span class="pill pill-warning">Not enrolled</span>')
+        : '<span class="pill pill-muted">Not required</span>';
+      const enroll = person.role === 'student' && !person.has_face
+        ? '<button type="button" class="btn btn-tonal btn-sm" data-enroll-face="' + person.id + '">Enroll face</button>'
+        : '';
+      return '<tr>' +
+        '<td>' + identity(person.full_name, person.gmail) + '</td>' +
+        '<td>' + esc(person.username) + '</td>' +
+        '<td>' + sectionPill(person.section) + '</td>' +
+        '<td>' + face + '</td>' +
+        '<td><div class="actions">' + enroll +
+        '<button type="button" class="btn btn-outline btn-sm" data-edit-person="' + person.id + '">Edit</button>' +
+        '<button type="button" class="btn btn-danger-outline btn-sm" data-delete-person="' + person.id + '">Delete</button>' +
+        '</div></td></tr>';
+    }
+
+    function classRow(cls) {
+      const schedule = [cls.present_time, cls.late_time, cls.end_time].filter(Boolean).join(' / ') || 'Not set';
+      const clsJson = esc(JSON.stringify(cls));
+      return '<tr>' +
+        '<td>' + identity(cls.name, cls.description || 'No description') + '</td>' +
+        '<td><button type="button" class="code-chip" data-copy="' + esc(cls.code) + '">' + esc(cls.code) + '</button></td>' +
+        '<td>' + esc(cls.instructor_name || 'Unassigned') + '</td>' +
+        '<td>' + esc(cls.student_count || 0) + '</td>' +
+        '<td>' + esc(schedule) + '</td>' +
+        '<td><div class="actions">' +
+        '<button type="button" class="btn btn-primary btn-sm" data-open-class="' + clsJson + '">Open</button>' +
+        '<button type="button" class="btn btn-outline btn-sm" data-edit-admin-class="' + cls.id + '">Edit</button>' +
+        '<button type="button" class="btn btn-danger-outline btn-sm" data-delete-admin-class="' + cls.id + '">Delete</button>' +
+        '</div></td></tr>';
+    }
+
+    function renderStats() {
+      byId('statInstructors').textContent = overview.stats.instructors || 0;
+      byId('statStudents').textContent = overview.stats.students || 0;
+      byId('statClasses').textContent = overview.stats.classes || 0;
+      byId('tabCountStudents').textContent = overview.stats.students || 0;
+      byId('tabCountInstructors').textContent = overview.stats.instructors || 0;
+      byId('tabCountClasses').textContent = overview.stats.classes || 0;
+    }
+
+    function renderTable() {
+      byId('recordsHead').innerHTML = tableHead();
+      let rows = [];
+      if (activeTab === 'classes') {
+        rows = overview.classes.filter(function (cls) {
+          return matches(cls, [cls.name, cls.code, cls.section, cls.description, cls.instructor_name, cls.present_time, cls.late_time, cls.end_time]);
+        }).map(classRow);
+      } else {
+        const source = activeTab === 'instructors' ? overview.instructors : overview.students;
+        rows = source.filter(function (person) {
+          return matches(person, [person.full_name, person.username, person.gmail, person.section, person.role]);
+        }).map(personRow);
+      }
+      const columns = activeTab === 'classes' ? 6 : 5;
+      byId('recordsBody').innerHTML = rows.length
+        ? rows.join('')
+        : '<tr><td colspan="' + columns + '" class="empty-cell">No records match this view.</td></tr>';
+    }
+
+    function renderAll() {
+      renderStats();
+      renderTable();
+      document.querySelectorAll('[data-admin-tab]').forEach(function (button) {
+        button.classList.toggle('active', button.getAttribute('data-admin-tab') === activeTab);
+      });
+    }
+
+    async function loadOverview() {
+      const result = await App.api('/api/admin/overview');
+      if (!result.ok) {
+        App.toast((result.data && result.data.error) || 'Could not load records.', 'error');
+        return;
+      }
+      overview = result.data;
+      if (!overview.stats) {
+        overview.stats = {
+          instructors: overview.instructors.length,
+          students: overview.students.length,
+          classes: overview.classes.length
+        };
+      }
+      renderAll();
+    }
+
+    function openPersonModal(person) {
+      const editing = !!person;
+      const role = editing ? person.role : 'student';
+      const body =
+        '<div class="field-row">' +
+        '<div class="field"><label for="personName">Full name</label><div class="input-shell"><input id="personName" type="text" value="' + esc(editing ? person.full_name : '') + '" placeholder="Juan Dela Cruz"></div></div>' +
+        '<div class="field"><label for="personRole">Role</label><div class="input-shell"><select id="personRole">' +
+        '<option value="student"' + (role === 'student' ? ' selected' : '') + '>Student</option>' +
+        '<option value="instructor"' + (role === 'instructor' ? ' selected' : '') + '>Instructor</option>' +
+        '</select></div></div>' +
+        '</div>' +
+        '<div class="field-row">' +
+        '<div class="field"><label for="personUsername">Username</label><div class="input-shell"><input id="personUsername" type="text" value="' + esc(editing ? person.username : '') + '" placeholder="juandc"></div></div>' +
+        '<div class="field"><label for="personSection">Section</label><div class="input-shell"><input id="personSection" type="text" value="' + esc(editing ? person.section : '') + '" placeholder="BSIT 3-A"></div></div>' +
+        '</div>' +
+        '<div class="field"><label for="personGmail">Gmail / Email</label><div class="input-shell"><input id="personGmail" type="email" value="' + esc(editing ? person.gmail : '') + '" placeholder="you@gmail.com"></div></div>' +
+        '<div class="field"><label for="personPassword">' + (editing ? 'New password <span class="hint">(leave blank to keep)</span>' : 'Password') + '</label><div class="input-shell"><input id="personPassword" type="password" autocomplete="new-password" placeholder="At least 6 characters"></div></div>' +
+        '<div class="error-banner" id="personError" hidden><span id="personErrorText"></span></div>';
+
+      App.openModal({
+        title: editing ? 'Edit person' : 'Add person',
+        body: body,
+        actions: [
+          { label: 'Cancel', className: 'btn-outline' },
+          {
+            label: editing ? 'Save changes' : 'Add person',
+            className: 'btn-primary',
+            close: false,
+            onClick: async function () {
+              const errorBox = byId('personError');
+              const errorText = byId('personErrorText');
+              errorBox.hidden = true;
+              const payload = {
+                full_name: byId('personName').value.trim(),
+                username: byId('personUsername').value.trim(),
+                gmail: byId('personGmail').value.trim(),
+                section: byId('personSection').value.trim(),
+                role: byId('personRole').value,
+                password: byId('personPassword').value
+              };
+              if (!payload.full_name || !payload.username || !payload.gmail) {
+                errorText.textContent = 'Name, username and Gmail are required.';
+                errorBox.hidden = false;
+                return;
+              }
+              const url = editing ? '/api/admin/users/' + person.id : '/api/admin/users';
+              const result = await App.api(url, {
+                method: editing ? 'PUT' : 'POST',
+                body: payload
+              });
+              if (result.ok) {
+                App.closeModal();
+                App.toast(editing ? 'Person updated.' : 'Person added.', 'success');
+                loadOverview();
+              } else {
+                errorText.textContent = (result.data && result.data.error) || 'Could not save the person.';
+                errorBox.hidden = false;
+              }
+            }
+          }
+        ]
+      });
+    }
+
+    function instructorOptions(selected) {
+      let html = '<option value="">Unassigned</option>';
+      overview.instructors.forEach(function (instructor) {
+        html += '<option value="' + instructor.id + '"' +
+          (String(instructor.id) === String(selected || '') ? ' selected' : '') + '>' +
+          esc(instructor.full_name || instructor.username) + '</option>';
+      });
+      return html;
+    }
+
+    function openClassModal(cls) {
+      const editing = !!cls;
+      const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+      const schedules = (editing && Array.isArray(cls.schedules) && cls.schedules.length)
+        ? cls.schedules
+        : [{ day_of_week: 0, present_time: editing ? (cls.present_time || '08:00') : '08:00', late_time: editing ? (cls.late_time || '08:15') : '08:15', end_time: editing ? (cls.end_time || '09:00') : '09:00' }];
+
+      function schedRowHtml(s) {
+        const dayOpts = DAYS.map(function (d, i) {
+          return '<option value="' + i + '"' + (Number(s.day_of_week) === i ? ' selected' : '') + '>' + d + '</option>';
+        }).join('');
+        return '<div class="schedule-row" data-sched-row>' +
+          '<div><label>Day</label><div class="input-shell"><select data-sch="day">' + dayOpts + '</select></div></div>' +
+          '<div><label>Present</label><div class="input-shell"><input type="time" data-sch="present" value="' + esc(s.present_time || '08:00') + '"></div></div>' +
+          '<div><label>Late</label><div class="input-shell"><input type="time" data-sch="late" value="' + esc(s.late_time || '08:15') + '"></div></div>' +
+          '<div><label>End</label><div class="input-shell"><input type="time" data-sch="end" value="' + esc(s.end_time || '09:00') + '"></div></div>' +
+          '<button type="button" class="btn btn-danger-outline btn-sm" data-sch-remove title="Remove">&times;</button>' +
+        '</div>';
+      }
+
+      const body =
+        '<div class="field-row">' +
+        '<div class="field"><label for="adminClassName">Class name</label><div class="input-shell"><input id="adminClassName" type="text" value="' + esc(editing ? cls.name : '') + '" placeholder="e.g. Web Systems"></div></div>' +
+        '<div class="field"><label for="adminClassSection">Section</label><div class="input-shell"><input id="adminClassSection" type="text" value="' + esc(editing ? cls.section : 'General') + '"></div></div>' +
+        '</div>' +
+        '<div class="field"><label for="adminClassInstructor">Instructor</label><div class="input-shell"><select id="adminClassInstructor">' + instructorOptions(editing ? cls.instructor_id : '') + '</select></div></div>' +
+        '<div class="field"><label for="adminClassDescription">Description</label><div class="input-shell"><textarea id="adminClassDescription">' + esc(editing ? cls.description : '') + '</textarea></div></div>' +
+        '<div class="field"><label>Attendance schedule</label><div id="adminScheduleList" class="schedule-list">' + schedules.map(schedRowHtml).join('') + '</div>' +
+        '<button type="button" class="btn btn-outline btn-sm" id="adminAddScheduleBtn" style="margin-top:8px">Add day &amp; time</button></div>' +
+        '<div class="error-banner" id="classError" hidden><span id="classErrorText"></span></div>';
+
+      App.openModal({
+        title: editing ? 'Edit class' : 'Add class',
+        size: 'wide',
+        body: body,
+        actions: [
+          { label: 'Cancel', className: 'btn-outline' },
+          {
+            label: editing ? 'Save changes' : 'Create class',
+            className: 'btn-primary',
+            close: false,
+            onClick: async function (btn) {
+              const errorBox = byId('classError');
+              const errorText = byId('classErrorText');
+              errorBox.hidden = true;
+              const scheds = Array.from(document.querySelectorAll('#adminScheduleList [data-sched-row]')).map(function (row) {
+                return {
+                  day_of_week: parseInt(row.querySelector('[data-sch="day"]').value, 10),
+                  present_time: row.querySelector('[data-sch="present"]').value,
+                  late_time: row.querySelector('[data-sch="late"]').value,
+                  end_time: row.querySelector('[data-sch="end"]').value
+                };
+              });
+              const payload = {
+                name: byId('adminClassName').value.trim(),
+                section: byId('adminClassSection').value.trim() || 'General',
+                description: byId('adminClassDescription').value.trim(),
+                instructor_id: byId('adminClassInstructor').value || null,
+                present_time: scheds[0] ? scheds[0].present_time : '08:00',
+                late_time: scheds[0] ? scheds[0].late_time : '08:15',
+                end_time: scheds[0] ? scheds[0].end_time : '09:00',
+                schedules: scheds
+              };
+              if (!payload.name) {
+                errorText.textContent = 'Give the class a name.';
+                errorBox.hidden = false;
+                return;
+              }
+              if (btn) { btn.disabled = true; btn.textContent = editing ? 'Saving...' : 'Creating...'; }
+              const url = editing ? '/api/classes/' + cls.id : '/api/classes';
+              const result = await App.api(url, {
+                method: editing ? 'PUT' : 'POST',
+                body: payload
+              });
+              if (result.ok) {
+                App.closeModal();
+                App.toast(editing ? 'Class updated.' : 'Class created. Share its code with students.', 'success');
+                loadOverview();
+              } else {
+                if (btn) { btn.disabled = false; btn.textContent = editing ? 'Save changes' : 'Create class'; }
+                errorText.textContent = (result.data && result.data.error) || 'Could not save the class.';
+                errorBox.hidden = false;
+              }
+            }
+          }
+        ]
+      });
+
+      function bindAdminSchedRows() {
+        document.querySelectorAll('#adminScheduleList [data-sch-remove]').forEach(function (btn) {
+          btn.onclick = function () { const row = btn.closest('[data-sched-row]'); if (row) row.remove(); };
+        });
+      }
+      bindAdminSchedRows();
+      const addBtn = byId('adminAddScheduleBtn');
+      if (addBtn) addBtn.addEventListener('click', function () {
+        const wrap = byId('adminScheduleList');
+        const div = document.createElement('div');
+        div.innerHTML = schedRowHtml({ day_of_week: 0, present_time: '08:00', late_time: '08:15', end_time: '09:00' });
+        wrap.appendChild(div.firstChild);
+        bindAdminSchedRows();
+      });
+    }
+
+    function openEnrollModal(person) {
+      App.openModal({
+        title: 'Enroll face · ' + (person.full_name || person.username),
+        body:
+          '<div class="camera-frame"><img src="/video" alt="Live camera preview">' +
+          '<div class="camera-overlay"><span class="live-dot"></span> <span>Face preview</span></div></div>' +
+          '<p class="camera-hint">Ask the student to face the camera alone, with good lighting. Press <strong>Start capture</strong> and keep still while 3 scans are collected.</p>' +
+          '<div id="faceEnrollStatus" class="info-banner">Ready to capture 3 face scans.</div>',
+        actions: [
+          { label: 'Cancel', className: 'btn-outline' },
+          {
+            label: 'Start capture',
+            className: 'btn-primary',
+            close: false,
+            onClick: async function () {
+              const status = byId('faceEnrollStatus');
+              status.className = 'info-banner';
+              status.innerHTML = '<span class="spinner"></span> Capturing 3 face scans...';
+              document.querySelectorAll('#modalActions button').forEach(function (button) { button.disabled = true; });
+              const result = await App.api('/api/admin/users/' + person.id + '/face', { method: 'POST' });
+              document.querySelectorAll('#modalActions button').forEach(function (button) { button.disabled = false; });
+              if (result.ok) {
+                status.className = 'success-banner';
+                status.textContent = 'Face profile saved.';
+                App.toast('Face profile saved.', 'success');
+                setTimeout(function () {
+                  App.closeModal();
+                  loadOverview();
+                }, 700);
+              } else {
+                status.className = 'error-banner';
+                status.textContent = (result.data && result.data.error) || 'Could not capture face scans.';
+                document.querySelectorAll('#modalActions button').forEach(function (button) { button.disabled = false; });
+              }
+            }
+          }
+        ]
+      });
+    }
+
+    async function deletePerson(person) {
+      if (!window.confirm('Delete ' + (person.full_name || person.username) + '? Their attendance records will also be removed.')) return;
+      const result = await App.api('/api/admin/users/' + person.id, { method: 'DELETE' });
+      if (result.ok) {
+        App.toast('Person deleted.', 'success');
+        loadOverview();
+      } else {
+        App.toast((result.data && result.data.error) || 'Could not delete the person.', 'error');
+      }
+    }
+
+    async function deleteClass(cls) {
+      if (!window.confirm('Delete ' + cls.name + '? Its announcements and attendance records will also be removed.')) return;
+      const result = await App.api('/api/classes/' + cls.id, { method: 'DELETE' });
+      if (result.ok) {
+        App.toast('Class deleted.', 'success');
+        loadOverview();
+      } else {
+        App.toast((result.data && result.data.error) || 'Could not delete the class.', 'error');
+      }
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+      loadOverview();
+
+      byId('adminSearch').addEventListener('input', function (event) {
+        query = event.target.value.trim().toLowerCase();
+        clearTimeout(searchTimer);
+        searchTimer = setTimeout(renderTable, 120);
+      });
+
+      document.querySelectorAll('[data-admin-tab]').forEach(function (button) {
+        button.addEventListener('click', function () {
+          activeTab = button.getAttribute('data-admin-tab');
+          document.querySelectorAll('[data-admin-tab]').forEach(function (item) {
+            item.classList.toggle('active', item === button);
+          });
+          renderTable();
+        });
+      });
+
+      byId('addPersonBtn').addEventListener('click', function () { openPersonModal(null); });
+      byId('addClassBtn').addEventListener('click', function () { openClassModal(null); });
+
+      document.addEventListener('click', function (event) {
+        const editPerson = event.target.closest('[data-edit-person]');
+        if (editPerson) {
+          event.preventDefault();
+          const person = personById(editPerson.getAttribute('data-edit-person'));
+          if (person) openPersonModal(person);
+          return;
+        }
+        const deletePersonBtn = event.target.closest('[data-delete-person]');
+        if (deletePersonBtn) {
+          event.preventDefault();
+          const person = personById(deletePersonBtn.getAttribute('data-delete-person'));
+          if (person) deletePerson(person);
+          return;
+        }
+        const enrollBtn = event.target.closest('[data-enroll-face]');
+        if (enrollBtn) {
+          event.preventDefault();
+          const person = personById(enrollBtn.getAttribute('data-enroll-face'));
+          if (person) openEnrollModal(person);
+          return;
+        }
+        const editClassBtn = event.target.closest('[data-edit-admin-class]');
+        if (editClassBtn) {
+          event.preventDefault();
+          const cls = classById(editClassBtn.getAttribute('data-edit-admin-class'));
+          if (cls) openClassModal(cls);
+          return;
+        }
+        const deleteClassBtn = event.target.closest('[data-delete-admin-class]');
+        if (deleteClassBtn) {
+          event.preventDefault();
+          const cls = classById(deleteClassBtn.getAttribute('data-delete-admin-class'));
+          if (cls) deleteClass(cls);
+        }
+      });
+
+      const passwordForm = byId('passwordForm');
+      const passwordError = byId('passwordError');
+      const passwordErrorText = byId('passwordErrorText');
+      passwordForm.addEventListener('submit', async function (event) {
+        event.preventDefault();
+        passwordError.hidden = true;
+        const current = byId('currentPassword').value;
+        const next = byId('newPassword').value;
+        const confirm = byId('confirmNewPassword').value;
+        if (next.length < 6) {
+          passwordErrorText.textContent = 'New password must be at least 6 characters.';
+          passwordError.hidden = false;
+          return;
+        }
+        if (next !== confirm) {
+          passwordErrorText.textContent = 'New passwords do not match.';
+          passwordError.hidden = false;
+          return;
+        }
+        const button = byId('passwordBtn');
+        button.disabled = true;
+        const result = await App.api('/api/profile/password', {
+          method: 'POST',
+          body: { current_password: current, new_password: next }
+        });
+        button.disabled = false;
+        if (result.ok) {
+          App.toast('Password updated.', 'success');
+          passwordForm.reset();
+        } else {
+          passwordErrorText.textContent = (result.data && result.data.error) || 'Could not update the password.';
+          passwordError.hidden = false;
+        }
+      });
+    });
+  })();
+</script>
+{% endblock %}
