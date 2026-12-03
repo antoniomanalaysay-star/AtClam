@@ -95,7 +95,7 @@
 
 {% macro class_card(c, current_user) -%}
 <article class="organization">
-  <div class="org-banner b{{ c.id % 4 }}">
+  <div class="org-banner b{{ (c.id|length) % 4 }}">
     <div class="org-logo">{{ c.name|initials }}</div>
   </div>
   <div class="org-content">

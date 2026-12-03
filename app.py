@@ -2478,7 +2478,14 @@ def web_dashboard(request: Request):
         return RedirectResponse("/login", status_code=302)
     role = user.get("role", "student")
     tpl = "admin_dashboard.html" if role == "admin" else "instructor_dashboard.html" if role == "instructor" else "student_dashboard.html"
-    return templates.TemplateResponse(request, tpl, {"user": user})
+    # Instructor/admin class list for the server-rendered grid (template uses `classes`).
+    classes = []
+    if role in ("instructor", "admin"):
+        try:
+            classes = list_classes(user)
+        except Exception:
+            classes = []
+    return templates.TemplateResponse(request, tpl, {"user": user, "classes": classes})
 
 
 @app.get("/health")
