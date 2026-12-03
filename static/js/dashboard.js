@@ -835,7 +835,7 @@
     try {
       const srcW = video.videoWidth || 640;
       const srcH = video.videoHeight || 480;
-      const maxW = 640;
+      const maxW = 480;
       const scale = srcW > maxW ? maxW / srcW : 1;
       const w = Math.round(srcW * scale);
       const h = Math.round(srcH * scale);
@@ -968,7 +968,7 @@
     const overlay = document.getElementById("attendanceOverlay");
     if (active) {
       startClientCamera().then(function () {
-        if (!cameraLoop) cameraLoop = setInterval(sendCameraFrame, 100);
+        if (!cameraLoop) cameraLoop = setInterval(sendCameraFrame, 50);
       });
     } else {
       if (cameraLoop) { clearInterval(cameraLoop); cameraLoop = null; }
