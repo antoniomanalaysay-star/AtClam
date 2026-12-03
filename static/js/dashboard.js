@@ -727,25 +727,30 @@
   async function loadAttendance() {
     const body = document.getElementById("attendanceTableBody");
     if (!body) return;
-    const classId = selectedAttendanceClassId();
-    const url = classId ? "/api/attendance?class_id=" + encodeURIComponent(classId) : "/api/attendance";
-    const result = await App.api(url);
-    if (!result.ok || !Array.isArray(result.data)) return;
-    if (result.data.length === 0) {
+    // GET /api/attendance/status returns { active, roster:[{id,name,section,status,time}], count }.
+    const result = await App.api("/api/attendance/status");
+    if (!result.ok || !result.data || !Array.isArray(result.data.roster)) {
+      body.innerHTML = '<tr><td colspan="4" class="empty-cell">Could not load attendance.</td></tr>';
+      return;
+    }
+    const roster = result.data.roster;
+    if (roster.length === 0) {
       body.innerHTML = '<tr><td colspan="4" class="empty-cell">No students found.</td></tr>';
       return;
     }
-    body.innerHTML = result.data.map(function (row) {
-      const name = row.full_name || row.username || "Student";
+    body.innerHTML = roster.map(function (row) {
+      const name = row.full_name || row.name || row.username || "Student";
       let status;
-      if (!row.present) {
+      const present = (typeof row.present === "boolean") ? row.present : (row.status && row.status !== "absent");
+      const timeIn = esc(row.time_in || row.time || "");
+      if (!present) {
         status = '<span class="pill pill-danger">Absent</span>';
       } else if (row.status === "late") {
-        status = '<span class="pill pill-warning">Late</span> <span class="small muted">' + esc(row.time_in) + "</span>";
+        status = '<span class="pill pill-warning">Late</span> <span class="small muted">' + timeIn + "</span>";
       } else if (row.status === "excused") {
         status = '<span class="pill pill-gold">Excused</span>';
       } else {
-        status = '<span class="pill pill-ok">Present</span> <span class="small muted">' + esc(row.time_in) + "</span>";
+        status = '<span class="pill pill-ok">Present</span> <span class="small muted">' + timeIn + "</span>";
       }
       return "<tr>" +
         '<td><div class="identity">' + avatar(name) + '<div class="identity-text"><div class="identity-name">' + esc(name) + '</div><div class="identity-sub">' + esc(row.gmail) + "</div></div></div></td>" +
@@ -883,8 +888,13 @@
               drawEdges(meshLayout.irises, "rgba(44,112,196,0.9)", 1.2);
             }
             const box = f.box || [0,0,0,0];
-            const x = ox + box[0] * sx, y = oy + box[1] * sy, bw = box[2] * sx, bh = box[3] * sy;
-            const rgb = f.color || [0,255,0];
+            const x = ox + box[0] * sx, y = oy + box[1] * sy, bw = (box[2] - box[0]) * sx, bh = (box[3] - box[1]) * sy;
+            // Green = recognized + live + anti-spoof -> present; Red = not recognized/spoof; Yellow = checking/blink (50/50).
+            const state = (f.state || "").toLowerCase();
+            const rgb = f.color ||
+              (state === "present" ? [0, 200, 0]
+                : (state === "checking" || state === "blink" ? [255, 200, 0]
+                  : [255, 0, 0]));
             const color = "rgb(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + ")";
             octx.strokeStyle = color;
             octx.lineWidth = 2;
