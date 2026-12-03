@@ -836,11 +836,9 @@
       canvas.height = h;
       const ctx = canvas.getContext("2d");
       ctx.drawImage(video, 0, 0, w, h);
-      const blob = await new Promise(function (resolve) { canvas.toBlob(resolve, "image/jpeg", 0.6); });
-      if (!blob) return;
-      const fd = new FormData();
-      fd.append("frame", blob, "frame.jpg");
-      const res = await App.api("/api/attendance/frame", { method: "POST", body: fd });
+      // POST /api/attendance/frame expects JSON FrameIn { image: <base64|data-url> }, not multipart.
+      const image = canvas.toDataURL("image/jpeg", 0.6);
+      const res = await App.api("/api/attendance/frame", { method: "POST", body: { image: image } });
       if (res.ok && res.data) {
         if (res.data.mesh_layout) meshLayout = res.data.mesh_layout;
         if (overlay && overlay.getContext) {
@@ -921,7 +919,7 @@
               }
             });
             // label
-            const label = f.label || "";
+            const label = f.label || f.name || "";
             octx.font = "14px sans-serif";
             const tw = octx.measureText(label).width;
             const ly = Math.max(18, y - 8);
