@@ -678,7 +678,8 @@
     if (result.ok) {
       showAttendanceState(result.data);
       const sel = document.getElementById("attendanceClassSelect");
-      if (sel && result.data.class_id) sel.value = String(result.data.class_id);
+      const cid = result.data.class_id || (result.data.session && result.data.session.class_id);
+      if (sel && cid) sel.value = String(cid);
     }
   }
 
@@ -695,7 +696,7 @@
     const result = await App.api("/api/attendance/session", { method: "POST", body: body });
     if (btn) { btn.innerHTML = oldHtml; }
     if (result.ok) {
-      showAttendanceState(result.data);
+      showAttendanceState(Object.assign({ active: action === "start" }, result.data));
       App.toast(action === "start" ? "Attendance started." : "Attendance stopped.", "info");
       loadAttendance();
     } else {
