@@ -66,11 +66,11 @@ VOTE_WINDOW = 4
 VOTES_NEEDED = 2
 
 # Liveness
-REQUIRE_BLINK = True
+REQUIRE_BLINK = os.getenv("REQUIRE_BLINK", "1").lower() in ("1", "true", "yes")
 BLINK_DROP = 0.72
 BLINK_HISTORY_FRAMES = 5
 LIVE_SECONDS = 14
-REQUIRE_FACE_MOTION = True
+REQUIRE_FACE_MOTION = os.getenv("REQUIRE_FACE_MOTION", "1").lower() in ("1", "true", "yes")
 MOTION_FRAMES = 2
 MOTION_SECONDS = 2.5
 MIN_REL_MOTION = 0.002
@@ -79,6 +79,7 @@ MIN_REL_MOTION = 0.002
 ANTISPOOF_IMG_SIZE = 128
 ANTISPOOF_CROP_EXPANSION = 1.5
 ANTISPOOF_THRESHOLD = float(os.getenv("ANTISPOOF_THRESHOLD", "0.0"))
+REQUIRE_ANTISPOOF = os.getenv("REQUIRE_ANTISPOOF", "0").lower() in ("1", "true", "yes")
 
 # Camera / detection
 CAMERA_W, CAMERA_H = 1280, 720
@@ -1187,8 +1188,8 @@ class Scanner:
             elif track.who == "unknown" or (ids is not None and track.who not in ids):
                 label, state = "Unknown", "unknown"
             elif live_ok:
-                # Anti-spoof check before marking present
-                if not face_is_real(frame, pts):
+                # Anti-spoof check before marking present; non-blocking unless REQUIRE_ANTISPOOF=1
+                if REQUIRE_ANTISPOOF and not face_is_real(frame, pts):
                     label, state = names.get(track.who, "?") + " · spoof", "spoof"
                 else:
                     name = names.get(track.who, "?")
