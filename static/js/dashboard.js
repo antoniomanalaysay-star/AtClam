@@ -445,7 +445,7 @@
       const pane = document.getElementById("wsAnnouncementsPane");
       if (!pane) return;
       await loadAnnouncements();
-      const canPost = user.role === "admin" || (user.role === "instructor" && info.instructor_id === user.id);
+      const canPost = user.role === "admin" || (user.role === "instructor" && String(info.instructor_id) === String(user.id));
       let html = '<div class="muted small">Class announcements and updates.</div>';
       if (canPost) {
         html += '<div class="section-card" style="padding:14px;margin:10px 0">' +
