@@ -108,7 +108,8 @@
 
       <div id="cameraCapture">
         <div id="signupCamera" class="camera-frame">
-          <img data-stream-src="{{ url_for('video') }}" alt="Live camera preview">
+          <video id="signupCameraVideo" autoplay playsinline muted style="width:100%;height:100%;object-fit:cover;display:block"></video>
+          <canvas id="signupCameraCanvas" hidden></canvas>
           <div class="camera-overlay"><span class="live-dot"></span> <span>Live preview</span></div>
         </div>
 
@@ -176,6 +177,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/browser-camera.js') }}"></script>
 <script>
   (function () {
     const STEP_TOTAL = 3;
@@ -196,7 +198,11 @@
     const studentNote = document.getElementById('studentFaceNote');
     const uploadFaceNote = document.getElementById('uploadFaceNote');
     const signupCamera = document.getElementById('signupCamera');
-    const signupCameraImg = signupCamera ? signupCamera.querySelector('img[data-stream-src]') : null;
+    const signupCameraVideo = document.getElementById('signupCameraVideo');
+    const signupCameraCanvas = document.getElementById('signupCameraCanvas');
+    let signupCamStarted = false;
+    let signupCamStarting = false;
+    let signupCamToken = 0;
     const cameraCapture = document.getElementById('cameraCapture');
     const capturedFaceList = document.getElementById('capturedFaceList');
     const captureFaceBtn = document.getElementById('captureFaceBtn');
@@ -296,11 +302,37 @@
       uploadFaceNote.hidden = !uploadMode;
       uploadCount.textContent = uploadedFiles.length + ' of ' + PHOTOS_NEEDED + ' photos selected';
       renderThumbs(uploadPreviewList, uploadedFiles, removeUploaded);
-      if (cameraMode && currentStep === FACE_STEP && !full) {
-        App.mountStream(signupCameraImg);
-      } else if (signupCameraImg && signupCameraImg.hasAttribute('src')) {
-        signupCameraImg.removeAttribute('src');
+      // Browser-side camera (works on Render — no server webcam needed).
+      if (cameraMode && currentStep === FACE_STEP) {
+        startSignupCamera();
+      } else {
+        stopSignupCamera();
       }
+    }
+
+    async function startSignupCamera() {
+      if (!signupCameraVideo || !window.BrowserCamera) return;
+      if (signupCamStarted || signupCamStarting) return;
+      const token = ++signupCamToken;
+      signupCamStarting = true;
+      try {
+        await BrowserCamera.start(signupCameraVideo, { facingMode: 'user' });
+        if (token !== signupCamToken) { BrowserCamera.stop(signupCameraVideo); return; }
+        signupCamStarted = true;
+      } catch (err) {
+        if (token !== signupCamToken) return;
+        signupCamStarted = false;
+        showError('Camera access failed. ' + (err && err.message ? err.message : 'Please try again.') + ' You can switch to "Upload photos".');
+      } finally {
+        if (token === signupCamToken) signupCamStarting = false;
+      }
+    }
+
+    function stopSignupCamera() {
+      signupCamToken++;
+      if (signupCameraVideo && window.BrowserCamera) BrowserCamera.stop(signupCameraVideo);
+      signupCamStarted = false;
+      signupCamStarting = false;
     }
 
     async function captureFacePhoto() {
@@ -308,16 +340,8 @@
       captureFaceBtn.disabled = true;
       captureFaceBtnText.innerHTML = '<span class="spinner"></span> Capturing...';
       try {
-        const response = await fetch('/capture?t=' + Date.now(), { cache: 'no-store' });
-        if (!response.ok) {
-          let detail = 'Camera not available.';
-          try {
-            const data = await response.json();
-            if (data && (data.error || data.detail)) detail = data.error || data.detail;
-          } catch (ignored) {}
-          throw new Error(detail);
-        }
-        const blob = await response.blob();
+        // Capture straight from the browser camera — no server webcam needed.
+        const blob = await BrowserCamera.captureBlob(signupCameraVideo, { canvas: signupCameraCanvas, maxWidth: 1280, quality: 0.92 });
         if (!blob || !blob.size) throw new Error('The captured photo was empty.');
         if (capturedFaces.length >= PHOTOS_NEEDED) return;
         const n = capturedFaces.length + 1;
@@ -497,6 +521,7 @@
     });
 
     form.classList.add('reg-stepped');
+    window.addEventListener('beforeunload', stopSignupCamera);
     showStep(1);
 
     form.addEventListener('submit', async function (event) {
