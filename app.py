@@ -198,6 +198,7 @@ CREATE TABLE IF NOT EXISTS excuses(
     date TEXT NOT NULL,
     note TEXT NOT NULL,
     created_at DOUBLE PRECISION NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
     UNIQUE(class_id, user_id, date)
 );
 
@@ -515,6 +516,8 @@ def init_db() -> None:
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     with _write_lock, closing(get_connection()) as con, con:
         con.executescript(SCHEMA)
+        # existing DBs created before excuse status existed
+        con.execute("ALTER TABLE excuses ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT 'pending'")
         if not con.execute("SELECT 1 FROM users WHERE role='admin' LIMIT 1").fetchone():
             con.execute(
                 """INSERT INTO users(full_name,username,email,password_hash,role,
@@ -1634,6 +1637,87 @@ def create_announcement(cid: str, data: AnnIn, user: dict = Depends(get_current_
         notify(s["user_id"], "announcement", data.title.strip()[:120], data.body.strip()[:200], cid)
     return dict(row)
 
+
+def _excuse_ts(v):
+    try:
+        return datetime.utcfromtimestamp(float(v or 0)).strftime("%Y-%m-%d %H:%M")
+    except Exception:
+        return str(v or "")
+
+
+def _excuse_row(r):
+    return {
+        "id": r["id"], "class_id": r["class_id"], "user_id": r["user_id"],
+        "student_name": r.get("full_name") or r.get("name") or "", "username": r.get("username") or "",
+        "gmail": r.get("email") or r.get("gmail") or "", "section": r.get("section") or "",
+        "date": r["date"], "note": r["note"], "created_at": _excuse_ts(r.get("created_at")),
+        "status": r.get("status") or "pending",
+    }
+
+
+@classes_router.get("/{cid}/excuses")
+def list_excuses(cid: str, student_id: Optional[str] = None, user: dict = Depends(get_current_user)):
+    c = get_class(cid)
+    if not c or not can_view(user, c):
+        raise HTTPException(status_code=404, detail="Class not found")
+    staff = can_manage(user, c)
+    sql = """SELECT e.*, u.full_name, u.username, u.email, u.section FROM excuses e
+             LEFT JOIN users u ON u.id=e.user_id WHERE e.class_id=?"""
+    params = [cid]
+    if not staff:
+        sql += " AND e.user_id=?"; params.append(user["id"])
+    elif student_id:
+        sql += " AND e.user_id=?"; params.append(student_id)
+    sql += " ORDER BY e.created_at DESC"
+    with get_connection() as con:
+        rows = con.execute(sql, tuple(params)).fetchall()
+    return {"ok": True, "excuses": [_excuse_row(dict(r)) for r in rows]}
+
+
+@classes_router.post("/{cid}/excuses", status_code=201)
+def submit_excuse(cid: str, data: ExcuseSubmitIn, user: dict = Depends(get_current_user)):
+    c = get_class(cid)
+    if not c or not can_view(user, c):
+        raise HTTPException(status_code=404, detail="Class not found")
+    date = (data.date or "").strip()
+    note = (data.note or "").strip()
+    if not date:
+        raise HTTPException(status_code=400, detail="Date is required.")
+    if not note:
+        raise HTTPException(status_code=400, detail="Please write your excuse letter.")
+    with get_connection() as con, con:
+        cur = con.execute(
+            """INSERT INTO excuses(class_id,user_id,date,note,created_at,status) VALUES(?,?,?,?,?,'pending')
+               ON CONFLICT(class_id,user_id,date) DO UPDATE SET note=excluded.note, created_at=excluded.created_at, status='pending'
+               RETURNING id""",
+            (cid, user["id"], date, note[:2000], time.time()),
+        )
+        eid = cur.fetchone()["id"]
+        row = con.execute(
+            """SELECT e.*, u.full_name, u.username, u.email, u.section FROM excuses e
+               LEFT JOIN users u ON u.id=e.user_id WHERE e.id=?""", (eid,)
+        ).fetchone()
+    if c.get("instructor_id"):
+        notify(c["instructor_id"], "excuse", "New excuse letter", note[:200], cid)
+    return {"ok": True, "message": "Excuse submitted.", "excuse": _excuse_row(dict(row))}
+
+
+@classes_router.put("/{cid}/excuses/{eid}")
+def review_excuse(cid: str, eid: int, data: ExcuseActionIn, user: dict = Depends(require_role("admin", "instructor"))):
+    c = get_class(cid)
+    if not c or not can_manage(user, c):
+        raise HTTPException(status_code=403, detail="No access")
+    action = (data.action or "").strip().lower()
+    status = {"approve": "approved", "approved": "approved", "reject": "rejected", "rejected": "rejected", "deny": "rejected", "denied": "rejected"}.get(action)
+    if not status:
+        raise HTTPException(status_code=400, detail="Invalid action.")
+    with get_connection() as con, con:
+        cur = con.execute("UPDATE excuses SET status=? WHERE id=? AND class_id=?", (status, eid, cid))
+        row = con.execute("SELECT user_id, date FROM excuses WHERE id=? AND class_id=?", (eid, cid)).fetchone()
+    if row:
+        notify(row["user_id"], "excuse", "Excuse " + status, "Your excuse for " + row["date"] + " was " + status, cid)
+    return {"ok": True, "status": status}
+
 # ---------------------------------------------------------------------------
 # Routes - Attendance
 # ---------------------------------------------------------------------------
@@ -1652,6 +1736,15 @@ class ExcuseIn(BaseModel):
     class_id: str
     date: str
     note: str
+
+
+class ExcuseSubmitIn(BaseModel):
+    date: str
+    note: str
+
+
+class ExcuseActionIn(BaseModel):
+    action: str = ""
 
 
 class StatusIn(BaseModel):

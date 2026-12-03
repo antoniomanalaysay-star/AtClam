@@ -376,7 +376,7 @@
               body: { date: ymd, note: note }
             });
             if (res.ok) { App.toast(res.data.message || "Excuse submitted.", "success"); App.closeModal(); showClassModal(info, state); }
-            else { if (btn) { btn.disabled = false; btn.textContent = "Submit excuse"; } App.toast((res.data && res.data.error) || "Could not submit excuse.", "error"); }
+            else { if (btn) { btn.disabled = false; btn.textContent = "Submit excuse"; } App.toast((res.data && (res.data.error || res.data.detail)) || "Could not submit excuse.", "error"); }
           } }
         ],
         size: "wide"
@@ -425,7 +425,7 @@
           btn.textContent = action === "approve" ? "Approving..." : "Denying...";
           const res = await App.api("/api/classes/" + state.classId + "/excuses/" + id, { method: "PUT", body: { action: action } });
           if (res.ok) { App.toast(res.data.message || "Updated.", "success"); await renderExcusesPane(); await loadCalendar(); renderCalendarPane(); }
-          else { App.toast((res.data && res.data.error) || "Could not update.", "error"); btn.disabled = false; btn.textContent = oldText; }
+          else { App.toast((res.data && (res.data.error || res.data.detail)) || "Could not update.", "error"); btn.disabled = false; btn.textContent = oldText; }
         });
       });
     }
