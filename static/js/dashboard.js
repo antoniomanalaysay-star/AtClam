@@ -977,7 +977,7 @@
     } catch (e) { /* recognition best-effort; landmarks keep rendering */ }
     finally { recogBusy = false; }
   }
-  function startRecognitionLoop() { if (recogTimer) return; recogTimer = setInterval(sendRecognitionFrame, 700); sendRecognitionFrame(); }
+  function startRecognitionLoop() { if (recogTimer) return; recogTimer = setInterval(sendRecognitionFrame, 400); sendRecognitionFrame(); }
   function stopRecognitionLoop() { if (recogTimer) { clearInterval(recogTimer); recogTimer = null; } }
 
   function syncCameraLoop() {

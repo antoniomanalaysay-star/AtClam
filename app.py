@@ -59,9 +59,9 @@ load_dotenv(BASE / "Backend" / ".env")  # backward compat
 MATCH_THRESHOLD = 0.40
 MATCH_MARGIN = 0.05
 SAME_PERSON_MIN = 0.30
-RECOGNIZE_EVERY = 2
+RECOGNIZE_EVERY = 1
 VOTE_WINDOW = 4
-VOTES_NEEDED = 2
+VOTES_NEEDED = 1
 
 # Liveness
 REQUIRE_BLINK = os.getenv("REQUIRE_BLINK", "1").lower() in ("1", "true", "yes")
