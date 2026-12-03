@@ -957,8 +957,9 @@
 
   // ---- async SFace recognition + attendance, decoupled from smooth rendering ----
   let recogTimer = null; let lastRecog = []; let recogBusy = false;
+  function attendanceActive() { const el = document.getElementById("attendanceStatus"); return !!(el && el.classList.contains("success-banner")); }
   async function sendRecognitionFrame() {
-    if (recogBusy) return;
+    if (recogBusy || !attendanceActive()) return;
     const video = document.getElementById("instructorCamera"); const canvas = document.getElementById("attendanceCapture");
     if (!video || !canvas || !cameraStream || video.readyState < 2) return;
     recogBusy = true;
@@ -968,6 +969,7 @@
       canvas.getContext("2d").drawImage(video, 0, 0, w, h);
       const image = canvas.toDataURL("image/jpeg", 0.6);
       const res = await App.api("/api/recognize", { method: "POST", body: { image: image } });
+      if (!attendanceActive()) { stopRecognitionLoop(); }
       if (res.ok && res.data) {
         lastRecog = res.data.faces || [];
         if (res.data.announcements && res.data.announcements.length) window.dispatchEvent(new CustomEvent("attendance:refresh"));
