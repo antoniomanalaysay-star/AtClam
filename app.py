@@ -23,7 +23,7 @@ from collections import Counter, deque
 from contextlib import asynccontextmanager, closing
 from datetime import date, datetime
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Union
 
 import bcrypt
 import cv2
@@ -200,6 +200,14 @@ CREATE TABLE IF NOT EXISTS excuses(
     created_at DOUBLE PRECISION NOT NULL,
     status TEXT NOT NULL DEFAULT 'pending',
     UNIQUE(class_id, user_id, date)
+);
+
+CREATE TABLE IF NOT EXISTS attendance_overrides(
+    class_id TEXT NOT NULL,
+    student_id TEXT NOT NULL,
+    date TEXT NOT NULL,
+    status TEXT NOT NULL,
+    PRIMARY KEY(class_id, student_id, date)
 );
 
 CREATE TABLE IF NOT EXISTS notifications(
@@ -1667,7 +1675,7 @@ def list_excuses(cid: str, student_id: Optional[str] = None, user: dict = Depend
     if not staff:
         sql += " AND e.user_id=?"; params.append(user["id"])
     elif student_id:
-        sql += " AND e.user_id=?"; params.append(student_id)
+        sql += " AND e.user_id::text=?"; params.append(str(student_id))
     sql += " ORDER BY e.created_at DESC"
     with get_connection() as con:
         rows = con.execute(sql, tuple(params)).fetchall()
@@ -1717,6 +1725,115 @@ def review_excuse(cid: str, eid: int, data: ExcuseActionIn, user: dict = Depends
     if row:
         notify(row["user_id"], "excuse", "Excuse " + status, "Your excuse for " + row["date"] + " was " + status, cid)
     return {"ok": True, "status": status}
+
+class CalendarIn(BaseModel):
+    student_id: Union[str, int]
+    date: str
+    status: str
+
+
+def _resolve_student_pid(cid, raw, user, staff):
+    """Return (users.id, users.student_id, full_name) or raise. raw = users.id or users.student_id."""
+    sid = str(raw if raw is not None else "").strip()
+    if not sid and not staff:
+        sid = str(user["id"])
+    with get_connection() as con:
+        row = con.execute(
+            """SELECT id, student_id, full_name FROM users
+               WHERE student_id=? OR id::text=?""",
+            (sid, sid),
+        ).fetchone()
+    if not row:
+        raise HTTPException(status_code=404, detail="Student not found")
+    # student can only see self
+    if not staff and str(row["id"]) != str(user["id"]):
+        raise HTTPException(status_code=403, detail="No access")
+    return dict(row)
+
+
+def _att_day(epoch):
+    try:
+        return datetime.fromtimestamp(float(epoch or 0)).strftime("%Y-%m-%d")
+    except Exception:
+        return ""
+
+
+@classes_router.get("/{cid}/attendance/calendar")
+def attendance_calendar(cid: str, month: str = "", student_id: str = "", user: dict = Depends(get_current_user)):
+    c = get_class(cid)
+    if not c or not can_view(user, c):
+        raise HTTPException(status_code=404, detail="Class not found")
+    staff = can_manage(user, c)
+    stu = _resolve_student_pid(cid, student_id, user, staff)
+    pid = stu.get("student_id")
+    ym = (month or "").strip()[:7]
+    days = {}
+    summary = {"present": 0, "late": 0, "absent": 0, "excused": 0, "total": 0}
+    if pid:
+        with get_connection() as con:
+            rows = con.execute(
+                """SELECT a.status AS status, a.seen_at AS seen_at, s.started_at AS session_started
+                   FROM attendance a JOIN sessions s ON s.id=a.session_id
+                   WHERE s.class_id=? AND a.student_id=?""",
+                (cid, pid),
+            ).fetchall()
+            try:
+                ovr = con.execute(
+                    "SELECT date, status FROM attendance_overrides WHERE class_id=? AND student_id=?",
+                    (cid, pid),
+                ).fetchall()
+            except Exception:
+                ovr = []
+        for r in rows:
+            day = _att_day(r.get("session_started") or r.get("seen_at"))
+            if not day:
+                continue
+            if ym and not day.startswith(ym):
+                continue
+            st = (r.get("status") or "absent").lower()
+            # later session on same day wins unless overridden later
+            days[day] = {"status": st}
+        for o in ovr:
+            d = o["date"]
+            if not d or (ym and not d.startswith(ym)):
+                continue
+            if (o["status"] or "").lower() == "clear":
+                days.pop(d, None)
+            else:
+                days[d] = {"status": (o["status"] or "absent").lower()}
+    for d, rec in days.items():
+        st = rec.get("status", "")
+        if st in summary:
+            summary[st] += 1
+        summary["total"] += 1
+    return {"ok": True, "month": ym, "days": days, "summary": summary,
+            "student": {"id": stu["id"], "full_name": stu.get("full_name") or "", "student_id": pid}}
+
+
+@classes_router.put("/{cid}/attendance/calendar")
+def attendance_calendar_set(cid: str, data: CalendarIn, user: dict = Depends(require_role("admin", "instructor"))):
+    c = get_class(cid)
+    if not c or not can_manage(user, c):
+        raise HTTPException(status_code=403, detail="No access")
+    staff = True
+    stu = _resolve_student_pid(cid, data.student_id, user, staff)
+    pid = stu.get("student_id")
+    date_s = (data.date or "").strip()
+    status = (data.status or "").strip().lower()
+    if not date_s:
+        raise HTTPException(status_code=400, detail="Date is required.")
+    if status not in ("present", "late", "absent", "excused", "clear"):
+        raise HTTPException(status_code=400, detail="Invalid status.")
+    if not pid:
+        raise HTTPException(status_code=400, detail="Student has no student_id.")
+    with get_connection() as con, con:
+        con.execute(
+            """INSERT INTO attendance_overrides(class_id,student_id,date,status) VALUES(?,?,?,?)
+               ON CONFLICT(class_id,student_id,date) DO UPDATE SET status=excluded.status""",
+            (cid, pid, date_s, status),
+        )
+    return {"ok": True, "message": "Updated."}
+
 
 # ---------------------------------------------------------------------------
 # Routes - Attendance

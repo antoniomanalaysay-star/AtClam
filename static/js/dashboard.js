@@ -432,8 +432,9 @@
 
     async function loadAnnouncements() {
       const res = await App.api("/api/classes/" + state.classId + "/announcements");
-      if (res.ok && res.data && Array.isArray(res.data.announcements)) state.announcements = res.data.announcements;
-      else state.announcements = [];
+      // @classes_router.get("/{cid}/announcements") returns a list; also accept {announcements:[...]}.
+      const arr = Array.isArray(res.data) ? res.data : (res.data && Array.isArray(res.data.announcements) ? res.data.announcements : []);
+      if (res.ok) state.announcements = arr; else state.announcements = [];
     }
 
     async function renderAnnouncementsPane() {
