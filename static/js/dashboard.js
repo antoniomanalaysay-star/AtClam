@@ -890,7 +890,7 @@
             }
             const box = f.box || [0,0,0,0];
             const x = ox + box[0] * sx, y = oy + box[1] * sy, bw = (box[2] - box[0]) * sx, bh = (box[3] - box[1]) * sy;
-            // Green = recognized + live + anti-spoof -> present; Red = not recognized/spoof; Yellow = checking/blink (50/50).
+            // Green = recognized + live -> present; Red = not recognized; Yellow = checking/blink.
             const state = (f.state || "").toLowerCase();
             const rgb = f.color ||
               (state === "present" ? [0, 200, 0]

@@ -1,7 +1,7 @@
 """AtClam - single-file FastAPI backend + ThisSystem web UI.
 
-Consolidated backend: config, db, auth, face recognition (SFace + MiniFASNet
-anti-spoofing), scanner, attendance state, notifications, and all routes.
+Consolidated backend: config, db, auth, face recognition (SFace),
+scanner, attendance state, notifications, and all routes. (MiniFASNet anti-spoofing removed.)
 Serves ThisSystem-style templates/static and the Flutter/JSON API.
 """
 from __future__ import annotations
@@ -75,12 +75,6 @@ MOTION_FRAMES = 2
 MOTION_SECONDS = 2.5
 MIN_REL_MOTION = 0.002
 
-# Anti-spoof (MiniFASNet)
-ANTISPOOF_IMG_SIZE = 128
-ANTISPOOF_CROP_EXPANSION = 1.5
-ANTISPOOF_THRESHOLD = float(os.getenv("ANTISPOOF_THRESHOLD", "0.0"))
-REQUIRE_ANTISPOOF = os.getenv("REQUIRE_ANTISPOOF", "0").lower() in ("1", "true", "yes")
-
 # Camera / detection
 CAMERA_W, CAMERA_H = 1280, 720
 MAX_FRAME_WIDTH = 720
@@ -125,9 +119,6 @@ _bearer_prefix = "bearer "
 SFACE_PATH = MODELS_DIR / "face_recognition_sface_2021dec.onnx"
 SFACE_URL = ("https://github.com/opencv/opencv_zoo/raw/main/models/"
              "face_recognition_sface/face_recognition_sface_2021dec.onnx")
-ANTISPOOF_PATH = MODELS_DIR / "antispoof_minifas_v2_se_quantized.onnx"
-ANTISPOOF_URL = ("https://github.com/facenox/face-antispoof-onnx/releases/download/"
-                 "v1.0.0/best_model_quantized.onnx")
 
 # ---------------------------------------------------------------------------
 # Database (Postgres with sqlite-style ? placeholders)
@@ -537,7 +528,7 @@ def init_db() -> None:
             )
 
 # ---------------------------------------------------------------------------
-# Face recognition (SFace) + anti-spoof (MiniFASNet)
+# Face recognition (SFace); MiniFASNet anti-spoofing removed
 # ---------------------------------------------------------------------------
 # Face Mesh landmarks
 FOREHEAD, CHIN, NOSE = 10, 152, 1
@@ -555,14 +546,11 @@ MESH_IRISES_FLAT = [i for edge in _MESH.FACEMESH_IRISES for i in edge]
 
 _rec = None
 _rec_lock = threading.Lock()
-_antispoof_session = None
-_antispoof_input_name = None
-_antispoof_lock = threading.Lock()
 
 
 def load_models():
-    """Load SFace and MiniFASNet. Downloads missing models if possible."""
-    global _rec, _antispoof_session, _antispoof_input_name
+    """Load SFace. Downloads missing model if possible."""
+    global _rec
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
     # SFace
@@ -576,39 +564,11 @@ def load_models():
             return False
     _rec = cv2.FaceRecognizerSF.create(str(SFACE_PATH), "")
 
-    # MiniFASNet anti-spoof
-    if not ANTISPOOF_PATH.exists():
-        try:
-            print(f"Downloading anti-spoof model to {ANTISPOOF_PATH}...")
-            urllib.request.urlretrieve(ANTISPOOF_URL, ANTISPOOF_PATH)
-        except Exception as e:
-            ANTISPOOF_PATH.unlink(missing_ok=True)
-            print(f"Could not download anti-spoof model ({e}). Save it to {ANTISPOOF_PATH}")
-    if ANTISPOOF_PATH.exists():
-        try:
-            import onnxruntime as ort
-            options = ort.SessionOptions()
-            options.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-            available = ort.get_available_providers()
-            providers = [p for p in ("CUDAExecutionProvider", "CPUExecutionProvider") if p in available] or available
-            _antispoof_session = ort.InferenceSession(str(ANTISPOOF_PATH), sess_options=options, providers=providers)
-            _antispoof_input_name = _antispoof_session.get_inputs()[0].name
-            print("Anti-spoof model ready.")
-        except Exception as e:
-            _antispoof_session = None
-            _antispoof_input_name = None
-            print(f"Anti-spoof model not loaded ({e}). Spoof checks will be skipped.")
-    else:
-        print("Anti-spoof model missing; spoof checks will be skipped.")
     return True
 
 
 def face_ready():
     return _rec is not None
-
-
-def antispoof_ready():
-    return _antispoof_session is not None
 
 
 def unit(v):
@@ -758,59 +718,6 @@ def identify(feat, people):
         return None
     return scores[0][1]
 
-
-def _crop_face_for_antispoof(frame_rgb, x, y, fw, fh):
-    img_h, img_w = frame_rgb.shape[:2]
-    if fw <= 0 or fh <= 0:
-        raise ValueError("Invalid face box")
-    max_dim = max(fw, fh)
-    cx, cy = x + fw / 2.0, y + fh / 2.0
-    size = int(max_dim * ANTISPOOF_CROP_EXPANSION)
-    crop_x, crop_y = int(cx - size / 2.0), int(cy - size / 2.0)
-    x1, y1 = max(0, crop_x), max(0, crop_y)
-    x2, y2 = min(img_w, crop_x + size), min(img_h, crop_y + size)
-    top, left = max(0, -crop_y), max(0, -crop_x)
-    bottom = max(0, (crop_y + size) - img_h)
-    right = max(0, (crop_x + size) - img_w)
-    if x2 <= x1 or y2 <= y1:
-        raise ValueError("Empty face crop")
-    region = frame_rgb[y1:y2, x1:x2]
-    return cv2.copyMakeBorder(region, top, bottom, left, right, cv2.BORDER_REFLECT_101)
-
-
-def _preprocess_antispoof(face_crop):
-    size = ANTISPOOF_IMG_SIZE
-    old_h, old_w = face_crop.shape[:2]
-    ratio = float(size) / max(old_h, old_w)
-    scaled_w, scaled_h = max(1, int(old_w * ratio)), max(1, int(old_h * ratio))
-    interp = cv2.INTER_LANCZOS4 if ratio > 1.0 else cv2.INTER_AREA
-    img = cv2.resize(face_crop, (scaled_w, scaled_h), interpolation=interp)
-    dw, dh = size - scaled_w, size - scaled_h
-    top, bottom = dh // 2, dh - (dh // 2)
-    left, right = dw // 2, dw - (dw // 2)
-    img = cv2.copyMakeBorder(img, top, bottom, left, right, cv2.BORDER_REFLECT_101)
-    return img.transpose(2, 0, 1).astype(np.float32) / 255.0
-
-
-def face_is_real(frame_bgr, pts):
-    """MiniFASNet anti-spoof. Returns True for live face, False for spoof/print/screen."""
-    if _antispoof_session is None:
-        return True  # model unavailable; blink/motion still apply
-    try:
-        x0, y0 = pts.min(axis=0)
-        x1, y1 = pts.max(axis=0)
-        frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        crop = _crop_face_for_antispoof(frame_rgb, int(x0), int(y0), int(x1 - x0), int(y1 - y0))
-        batch = np.zeros((1, 3, ANTISPOOF_IMG_SIZE, ANTISPOOF_IMG_SIZE), dtype=np.float32)
-        batch[0] = _preprocess_antispoof(crop)
-        with _antispoof_lock:
-            logits = _antispoof_session.run([], {_antispoof_input_name: batch})[0][0]
-        # MiniFASNet output: [spoof, real] - higher index 1 means real
-        score = float(logits[1]) - float(logits[0])
-        return score >= ANTISPOOF_THRESHOLD
-    except Exception as e:
-        print("Anti-spoof inference error:", e)
-        return False  # fail closed
 
 # ---------------------------------------------------------------------------
 # Face utils
@@ -1188,16 +1095,12 @@ class Scanner:
             elif track.who == "unknown" or (ids is not None and track.who not in ids):
                 label, state = "Unknown", "unknown"
             elif live_ok:
-                # Anti-spoof check before marking present; non-blocking unless REQUIRE_ANTISPOOF=1
-                if REQUIRE_ANTISPOOF and not face_is_real(frame, pts):
-                    label, state = names.get(track.who, "?") + " · spoof", "spoof"
-                else:
-                    name = names.get(track.who, "?")
-                    label, state = name, "present"
-                    status_marked = mark_present(track.who)
-                    if status_marked is not None:
-                        first = name.split()[0] if name.split() else name
-                        announced.append({"id": track.who, "name": name, "first_name": first, "status": status_marked})
+                name = names.get(track.who, "?")
+                label, state = name, "present"
+                status_marked = mark_present(track.who)
+                if status_marked is not None:
+                    first = name.split()[0] if name.split() else name
+                    announced.append({"id": track.who, "name": name, "first_name": first, "status": status_marked})
             else:
                 label, state = names.get(track.who, "?") + " · blink", "blink"
 
@@ -1218,7 +1121,7 @@ class Scanner:
 
         snap = status()
         return {"faces": faces, "roster": snap["roster"], "session": snap["active"],
-                "model_ready": face_ready(), "antispoof_ready": antispoof_ready(),
+                "model_ready": face_ready(),
                 "announcements": announced, "mesh_layout": mesh_layout(),
                 "width": w, "height": h}
 
@@ -2649,7 +2552,7 @@ async def lifespan(app: FastAPI):
     resume()
     try:
         scanner.load()
-        print(f"AtClam: face model ready. Anti-spoof: {'ready' if antispoof_ready() else 'unavailable'}")
+        print("AtClam: face model ready. (MiniFASNet anti-spoofing removed)")
     except Exception as e:
         print(f"AtClam: face model could not load yet ({e}).")
     yield
@@ -2715,7 +2618,7 @@ def web_dashboard(request: Request):
 @app.get("/health")
 @app.get("/api/health")
 def health_check():
-    return {"status": "ok", "model_ready": scanner.ready, "antispoof_ready": antispoof_ready(), "class_active": bool(attendance_active)}
+    return {"status": "ok", "model_ready": scanner.ready, "class_active": bool(attendance_active)}
 
 
 if __name__ == "__main__":

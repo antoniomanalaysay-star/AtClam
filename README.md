@@ -1,16 +1,16 @@
 # AtClam — Classroom Attendance System
 
 Classroom attendance system with a FastAPI backend, web templates, and a Flutter client.  
-Face recognition uses **OpenCV SFace** (`face_recognition_sface_2021dec.onnx`) and liveness/anti-spoofing uses **MiniFASNet** (`antispoof_minifas_v2_se_quantized.onnx`).
+Face recognition uses **OpenCV SFace** (`face_recognition_sface_2021dec.onnx`); landmarks use **MediaPipe FaceMesh**; liveness uses blink + motion. **MiniFASNet anti-spoofing has been removed.**
 
 ## Project layout
 
-- `app.py` — consolidated FastAPI backend (auth, classes, attendance, face recognition, anti-spoof, scanner, web routes)
+- `app.py` — consolidated FastAPI backend (auth, classes, attendance, face recognition, scanner, web routes)
 - `Templates/` — web UI templates
 - `static/` — web static assets
 - `flutter_app/` — Flutter client
 - `data/` — local data (legacy SQLite DB, faces/avatars, secrets)
-- `models/` — ONNX models (SFace + MiniFASNet)
+- `models/` — ONNX model (SFace)
 - `database_transfer.sql` — PostgreSQL transfer/export SQL (schema + data + face blobs)
 
 ## Requirements
@@ -35,7 +35,6 @@ HOST=0.0.0.0
 PORT=8000
 TOKEN_HOURS=168
 # Optional: JWT_SECRET=...
-# Optional: ANTISPOOF_THRESHOLD=0.0
 ```
 
 3. Install dependencies and run:
@@ -54,14 +53,14 @@ python3 app.py
 curl http://127.0.0.1:8000/health
 ```
 
-Expected fields include `model_ready` and `antispoof_ready`.
+Expected fields include `model_ready`.
 
-## Face recognition and anti-spoofing
+## Face recognition
 
 - **SFace** is used for face embeddings/recognition.
-- **MiniFASNet** is used for anti-spoof checks during live scanning before marking attendance.
-- Models are loaded from `models/`. If missing, the app attempts to download them on startup.
-- Anti-spoof threshold can be tuned with `ANTISPOOF_THRESHOLD` (default `0.0`).
+- **MediaPipe FaceMesh** provides 478-point landmarks; liveness uses blink + motion checks (`REQUIRE_BLINK`, `REQUIRE_FACE_MOTION`).
+- **MiniFASNet anti-spoofing has been removed**; no `onnxruntime` needed.
+- The model is loaded from `models/`. If missing, the app attempts to download it on startup.
 
 ## Database transfer
 
