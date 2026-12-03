@@ -1575,7 +1575,10 @@ def list_announcements(cid: str, user: dict = Depends(get_current_user)):
         raise HTTPException(status_code=404, detail="Class not found")
     with get_connection() as con:
         rows = con.execute(
-            "SELECT * FROM announcements WHERE class_id=? ORDER BY created_at DESC", (cid,)
+            """SELECT a.*, u.full_name AS instructor_name
+               FROM announcements a
+               LEFT JOIN users u ON u.id=a.instructor_id
+               WHERE a.class_id=? ORDER BY a.created_at DESC""", (cid,)
         ).fetchall()
     return [dict(r) for r in rows]
 
@@ -1596,8 +1599,21 @@ def create_announcement(cid: str, data: AnnIn, user: dict = Depends(get_current_
             "SELECT user_id FROM enrollments WHERE class_id=?", (cid,)
         ).fetchall()
     for s in students:
-        notify(s["user_id"], "announcement", data.title.strip()[:120], data.body.strip()[:200], cid)
+        try:
+            notify(s["user_id"], "announcement", data.title.strip()[:120], data.body.strip()[:200], cid)
+        except Exception:
+            pass  # notification delivery must not fail announcement creation
     return dict(row)
+
+
+@classes_router.delete("/{cid}/announcements/{aid}", status_code=204)
+def delete_announcement(cid: str, aid: int, user: dict = Depends(get_current_user)):
+    c = get_class(cid)
+    if not c or not can_manage(user, c):
+        raise HTTPException(status_code=403, detail="No access")
+    with get_connection() as con, con:
+        con.execute("DELETE FROM announcements WHERE id=? AND class_id=?", (aid, cid))
+    return None
 
 
 def _excuse_ts(v):

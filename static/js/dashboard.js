@@ -434,6 +434,16 @@
       });
     }
 
+    function annDate(v) {
+      if (v == null || v === "") return "";
+      // Backend sends created_at as epoch seconds (number); also tolerate ISO strings.
+      if (typeof v === "number" || /^\d+(\.\d+)?$/.test(String(v))) {
+        const d = new Date(Number(v) * 1000);
+        if (!isNaN(d.getTime())) return d.toLocaleDateString();
+      }
+      return String(v).slice(0, 10);
+    }
+
     async function loadAnnouncements() {
       const res = await App.api("/api/classes/" + state.classId + "/announcements");
       // @classes_router.get("/{cid}/announcements") returns a list; also accept {announcements:[...]}.
@@ -461,7 +471,7 @@
         state.announcements.forEach(function (a) {
           html += '<div class="excuse-card">' +
             '<div class="excuse-head"><div><div class="excuse-date">' + esc(a.title || "Announcement") + '</div>' +
-            '<div class="muted small">' + esc(a.instructor_name || "Instructor") + ' &middot; ' + esc((a.created_at || "").slice(0, 10)) + '</div></div>' +
+            '<div class="muted small">' + esc(a.instructor_name || "Instructor") + ' &middot; ' + esc(annDate(a.created_at)) + '</div></div>' +
             (canPost ? '<button type="button" class="btn btn-danger-outline btn-sm" data-ann-del="' + a.id + '">Delete</button>' : '') +
             '</div>' +
             '<div class="excuse-note">' + esc(a.body || "") + '</div>' +
