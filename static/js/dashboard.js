@@ -63,7 +63,7 @@
       classes.push(isSched ? "sched" : "no-sched"); // scheduled=front(default/black), no schedule=back/gray
       if (st) classes.push("status-" + st);
       if (ymd === today) classes.push("today");
-      if (canEdit) classes.push("editable");
+      if (canEdit && isSched) classes.push("editable");
       if (hidden) classes.push("void");
       const label = st ? st.charAt(0).toUpperCase() + st.slice(1) : "";
       html += '<div class="' + classes.join(" ") + '" data-cal-date="' + ymd + '" data-cal-status="' + esc(st) + '">';
@@ -323,7 +323,7 @@
 
       document.querySelectorAll("#wsCalGrid [data-cal-date]").forEach(function (cell) {
         cell.addEventListener("click", function () {
-          if (cell.classList.contains("void")) return;
+          if (cell.classList.contains("void") || cell.classList.contains("no-sched")) return;
           const ymd = cell.getAttribute("data-cal-date");
           const current = cell.getAttribute("data-cal-status") || "";
           if (isStaff) {
