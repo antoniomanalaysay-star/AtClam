@@ -384,6 +384,7 @@ def user_public(row) -> dict:
         "full_name": r.get("full_name", ""),
         "username": r.get("username", ""),
         "email": r.get("email", ""),
+        "gmail": r.get("email", ""),
         "role": r.get("role", "student"),
         "school_id": r.get("school_id") or "",
         "section": r.get("section") or "",
@@ -489,15 +490,14 @@ def _token_user_id(token: str) -> int:
         raise HTTPException(status_code=401, detail="Invalid or expired token")
 
 
-def get_current_user(authorization: Optional[str] = Header(None)) -> dict:
-    if not authorization or not authorization.lower().startswith(_bearer_prefix):
+def get_current_user(request: Request) -> dict:
+    # Accept either an `Authorization: Bearer <token>` header OR the
+    # `access_token` cookie set by /login. The web frontend (App.api) relies on
+    # the same-origin cookie and does not send a Bearer header.
+    user = _user_from_cookie(request)
+    if not user:
         raise HTTPException(status_code=401, detail="Please log in")
-    uid = _token_user_id(authorization.split(" ", 1)[1].strip())
-    with get_connection() as con:
-        row = con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-    if not row or not row["is_active"]:
-        raise HTTPException(status_code=401, detail="Account not found or inactive")
-    return user_public(row)
+    return user
 
 
 def require_role(*roles):
@@ -2225,12 +2225,28 @@ def compat_attendance_session_post(data: _CompatSessionIn, user: dict = Depends(
 @compat_router.get("/admin/overview")
 def compat_admin_overview(admin: dict = Depends(require_role("admin"))):
     with get_connection() as con:
-        users = con.execute("SELECT COUNT(*) n FROM users WHERE role!='admin'").fetchone()["n"]
-        students = con.execute("SELECT COUNT(*) n FROM users WHERE role='student'").fetchone()["n"]
-        instructors = con.execute("SELECT COUNT(*) n FROM users WHERE role='instructor'").fetchone()["n"]
-        classes = con.execute("SELECT COUNT(*) n FROM classes").fetchone()["n"]
-        sessions = con.execute("SELECT COUNT(*) n FROM sessions").fetchone()["n"]
-    return {"ok": True, "users": users, "students": students, "instructors": instructors, "classes": classes, "sessions": sessions}
+        users_count = con.execute("SELECT COUNT(*) n FROM users WHERE role!='admin'").fetchone()["n"]
+        sessions_count = con.execute("SELECT COUNT(*) n FROM sessions").fetchone()["n"]
+        instructor_rows = con.execute("SELECT * FROM users WHERE role='instructor' ORDER BY full_name").fetchall()
+        student_rows = con.execute("SELECT * FROM users WHERE role='student' ORDER BY full_name").fetchall()
+        class_rows = con.execute(
+            """SELECT c.*, u.full_name AS instructor_name FROM classes c
+               LEFT JOIN users u ON u.id=c.instructor_id ORDER BY c.created_at DESC"""
+        ).fetchall()
+    # Shape matches admin_dashboard.html loadOverview(): arrays + stats.
+    instructors = [user_public(dict(r)) for r in instructor_rows]
+    students = [user_public(dict(r)) for r in student_rows]
+    classes = [class_public(dict(r)) for r in class_rows]
+    stats = {"instructors": len(instructors), "students": len(students), "classes": len(classes)}
+    return {
+        "ok": True,
+        "users": users_count,
+        "sessions": sessions_count,
+        "stats": stats,
+        "instructors": instructors,
+        "students": students,
+        "classes": classes,
+    }
 
 
 @compat_router.put("/profile/password")

@@ -255,10 +255,16 @@
     async function loadOverview() {
       const result = await App.api('/api/admin/overview');
       if (!result.ok) {
-        App.toast((result.data && result.data.error) || 'Could not load records.', 'error');
+        const data = result.data || {};
+        const msg = data.error || data.detail || ('Could not load records.' + (result.status ? ' (HTTP ' + result.status + ')' : ''));
+        App.toast(msg, 'error');
+        console.error('admin overview failed', result);
         return;
       }
-      overview = result.data;
+      overview = result.data || {};
+      overview.instructors = Array.isArray(overview.instructors) ? overview.instructors : [];
+      overview.students = Array.isArray(overview.students) ? overview.students : [];
+      overview.classes = Array.isArray(overview.classes) ? overview.classes : [];
       if (!overview.stats) {
         overview.stats = {
           instructors: overview.instructors.length,
