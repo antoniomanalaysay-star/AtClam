@@ -2434,6 +2434,11 @@ def landmarks_frame(data: FrameIn, user: dict = Depends(require_role("admin", "i
         raise HTTPException(status_code=400, detail=str(e))
 
 
+@app.get("/api/landmarks/mesh-layout")
+def landmarks_mesh_layout(user: dict = Depends(get_current_user)):
+    """FaceMesh contour + iris edge indices for client-side rendering (fetched once, not per frame)."""
+    return mesh_layout()
+
 app.include_router(notif_router)
 app.include_router(admin_router)
 app.include_router(camera_router)

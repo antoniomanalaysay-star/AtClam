@@ -763,8 +763,7 @@
   }
 
   let cameraStream = null;
-  let cameraLoop = null;
-  let cameraBusy = false;
+  
   let meshLayout = null;
   let lastFaceLandmarks = [];
   let smoothedLandmarks = [];
@@ -814,7 +813,7 @@
   }
 
   function stopClientCamera() {
-    if (cameraLoop) { clearInterval(cameraLoop); cameraLoop = null; }
+    if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
     if (cameraStream) {
       cameraStream.getTracks().forEach(function (t) { t.stop(); });
       cameraStream = null;
@@ -825,154 +824,123 @@
     if (overlay) { overlay.style.display = "none"; overlay.src = ""; }
   }
 
-  async function sendCameraFrame() {
-    if (cameraBusy) return;
-    const video = document.getElementById("instructorCamera");
-    const canvas = document.getElementById("attendanceCapture");
-    const overlay = document.getElementById("attendanceOverlay");
-    if (!video || !canvas || !cameraStream) return;
-    if (video.readyState < 2) return;
-    cameraBusy = true;
+  // ---- Client-side MediaPipe FaceMesh (in-browser, no per-frame server round trip) ----
+  let faceLandmarker = null;
+  let rafId = null;
+  let lastVideoTime = -1;
+  let lastResult = null;
+  const MP_VER = "0.10.21";
+  const MP_WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MP_VER + "/wasm";
+  const MP_MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+  const SMOOTH = 0.7; // local exponential moving average; ~0.5-0.7 smooth + snappy
+
+  async function ensureLandmarker() {
+    if (faceLandmarker) return faceLandmarker;
+    const mod = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MP_VER);
+    const vision = await mod.FilesetResolver.forVisionTasks(MP_WASM);
+    faceLandmarker = await mod.FaceLandmarker.createFromOptions(vision, {
+      baseOptions: { modelAssetPath: MP_MODEL, delegate: "GPU" },
+      runningMode: "VIDEO",
+      numFaces: 10,
+      minFaceDetectionConfidence: 0.5,
+      minFacePresenceConfidence: 0.5,
+      minTrackingConfidence: 0.5
+    });
+    // fetch mesh contour + iris indices ONCE from the backend (not per frame); backend no longer does per-frame landmarks
     try {
-      const srcW = video.videoWidth || 640;
-      const srcH = video.videoHeight || 480;
-      const maxW = 480;
-      const scale = srcW > maxW ? maxW / srcW : 1;
-      const w = Math.round(srcW * scale);
-      const h = Math.round(srcH * scale);
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext("2d");
-      ctx.drawImage(video, 0, 0, w, h);
-      // POST /api/landmarks/frame expects JSON FrameIn { image: <base64|data-url> }; fast landmark-only path (no DB/attendance).
-      const image = canvas.toDataURL("image/jpeg", 0.6);
-      const res = await App.api("/api/landmarks/frame", { method: "POST", body: { image: image } });
-      if (res.ok && res.data) {
-        if (res.data.mesh_layout) meshLayout = res.data.mesh_layout;
-        if (overlay && overlay.getContext) {
-          const ow = overlay.clientWidth || w;
-          const oh = overlay.clientHeight || h;
-          if (overlay.width !== ow) overlay.width = ow;
-          if (overlay.height !== oh) overlay.height = oh;
-          const octx = overlay.getContext("2d");
-          octx.clearRect(0, 0, overlay.width, overlay.height);
-          const fw = res.data.width || w;
-          const fh = res.data.height || h;
-          // object-fit: cover mapping
-          const scale = Math.max(ow / fw, oh / fh);
-          const dw = fw * scale, dh = fh * scale;
-          const ox = (ow - dw) / 2, oy = (oh - dh) / 2;
-          const sx = scale, sy = scale;
-          const faces = res.data.faces || [];
-          const newLandmarks = [];
-          faces.forEach(function (f, idx) {
-            // MediaPipe mesh contours (classroom-attendance style)
-            let lm = f.landmarks || [];
-            if (lm.length > 10) lastFaceLandmarks[idx] = lm;
-            else if (lastFaceLandmarks[idx]) lm = lastFaceLandmarks[idx];
-            // smooth landmark motion (exponential moving average) for live, stutter-free rendering
-            if (lm.length > 10) {
-              const SMOOTH = 0.7; // 0 = no smoothing, higher = more responsive; ~0.5-0.7 smooth + snappy
-              const prev = smoothedLandmarks[idx];
-              if (prev && prev.length === lm.length) {
-                const out = new Array(lm.length);
-                for (let i = 0; i < lm.length; i++) out[i] = prev[i] + (lm[i] - prev[i]) * SMOOTH;
-                lm = out;
-              }
-              smoothedLandmarks[idx] = lm.slice();
-            }
-            newLandmarks[idx] = lm;
-            if (lm.length > 10 && meshLayout) {
-              const drawEdges = function (edges, stroke, lw) {
-                if (!edges) return;
-                octx.strokeStyle = stroke;
-                octx.lineWidth = lw;
-                octx.beginPath();
-                for (let i = 0; i + 1 < edges.length; i += 2) {
-                  const a = edges[i] * 2, b = edges[i + 1] * 2;
-                  if (a + 1 >= lm.length || b + 1 >= lm.length) continue;
-                  const ax = ox + (lm[a] * fw) * sx, ay = oy + (lm[a + 1] * fh) * sy;
-                  const bx = ox + (lm[b] * fw) * sx, by = oy + (lm[b + 1] * fh) * sy;
-                  octx.moveTo(ax, ay); octx.lineTo(bx, by);
-                }
-                octx.stroke();
-              };
-              drawEdges(meshLayout.contours, "rgba(155,199,203,0.7)", 1);
-              drawEdges(meshLayout.irises, "rgba(44,112,196,0.9)", 1.2);
-            }
-            const box = f.box || [0,0,0,0];
-            const x = ox + box[0] * sx, y = oy + box[1] * sy, bw = (box[2] - box[0]) * sx, bh = (box[3] - box[1]) * sy;
-            // Green = recognized + live -> present; Red = not recognized; Yellow = checking/blink.
-            const state = (f.state || "").toLowerCase();
-            const rgb = f.color ||
-              (state === "present" ? [0, 200, 0]
-                : (state === "checking" || state === "blink" ? [255, 200, 0]
-                  : [255, 0, 0]));
-            const color = "rgb(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + ")";
-            octx.strokeStyle = color;
-            octx.lineWidth = 2;
-            octx.strokeRect(x, y, bw, bh);
-            // leaf eyes
-            const blink = typeof f.blink === "number" ? f.blink : 1;
-            [f.right_eye, f.left_eye].forEach(function (pt) {
-              if (!pt || pt[0] <= 0) return;
-              const cx = ox + pt[0] * sx, cy = oy + pt[1] * sy;
-              const eyeDist = Math.max(20, bw * 0.28);
-              const ew = Math.max(6, eyeDist * 0.18);
-              const ehOpen = Math.max(4, ew * 0.55);
-              const eh = Math.max(1, ehOpen * (0.15 + 0.85 * blink));
-              octx.beginPath();
-              octx.moveTo(cx - ew, cy);
-              octx.quadraticCurveTo(cx, cy - eh, cx + ew, cy);
-              octx.quadraticCurveTo(cx, cy + eh, cx - ew, cy);
-              octx.closePath();
-              octx.fillStyle = "rgba(" + rgb[0] + "," + rgb[1] + "," + rgb[2] + ",0.12)";
-              octx.fill();
-              octx.strokeStyle = color;
-              octx.lineWidth = 1.5;
-              octx.stroke();
-              if (eh > 2) {
-                octx.beginPath();
-                octx.arc(cx, cy, Math.max(1, Math.min(ew, ehOpen) * 0.22 * (0.4 + 0.6 * blink)), 0, Math.PI * 2);
-                octx.fillStyle = color;
-                octx.fill();
-              } else {
-                octx.beginPath();
-                octx.moveTo(cx - ew, cy); octx.lineTo(cx + ew, cy);
-                octx.strokeStyle = color; octx.lineWidth = 2; octx.stroke();
-              }
-            });
-            // label
-            const label = f.label || f.name || "";
-            octx.font = "14px sans-serif";
-            const tw = octx.measureText(label).width;
-            const ly = Math.max(18, y - 8);
-            octx.fillStyle = color;
-            octx.fillRect(x, ly - 14, tw + 8, 18);
-            octx.fillStyle = "#fff";
-            octx.fillText(label, x + 4, ly);
-          });
-          lastFaceLandmarks = newLandmarks;
-          smoothedLandmarks = smoothedLandmarks.slice(0, faces.length);
-          if (res.data.challenge) {
-            octx.fillStyle = "rgba(0,0,0,0.65)";
-            octx.fillRect(0, 0, overlay.width, 40);
-            octx.fillStyle = "#00ffff";
-            octx.font = "16px sans-serif";
-            octx.fillText(res.data.challenge, 12, 26);
-          }
-          overlay.style.display = "block";
-        }
-        if (res.data.message) {
-          const label = document.getElementById("attendanceStatus");
-          if (label) label.textContent = res.data.message;
-        }
+      const res = await fetch("/api/landmarks/mesh-layout");
+      const j = await res.json();
+      if (j && j.contours) meshLayout = j;
+    } catch (e) { /* keep any meshLayout already set */ }
+    return faceLandmarker;
+  }
+
+  function facesFromResult(result, fw, fh) {
+    const out = [];
+    const lms = (result && result.faceLandmarks) || [];
+    for (let idx = 0; idx < lms.length; idx++) {
+      const pts = lms[idx];
+      if (!pts || pts.length < 10) continue;
+      const lm = new Array(pts.length * 2);
+      let minX = 1, minY = 1, maxX = 0, maxY = 0;
+      for (let i = 0; i < pts.length; i++) {
+        const x = pts[i].x, y = pts[i].y;
+        lm[i * 2] = x; lm[i * 2 + 1] = y;
+        if (x < minX) minX = x; if (x > maxX) maxX = x;
+        if (y < minY) minY = y; if (y > maxY) maxY = y;
       }
-    } catch (e) {
-      // ignore transient frame errors
-    } finally {
-      cameraBusy = false;
+      // local EMA smoothing for live, stutter-free rendering
+      const prev = smoothedLandmarks[idx];
+      let smoothed = lm;
+      if (prev && prev.length === lm.length) {
+        smoothed = new Array(lm.length);
+        for (let i = 0; i < lm.length; i++) smoothed[i] = prev[i] + (lm[i] - prev[i]) * SMOOTH;
+      }
+      smoothedLandmarks[idx] = smoothed.slice();
+      out.push({ landmarks: smoothed, box: [minX, minY, maxX, maxY], state: "checking", name: "", label: "" });
     }
+    smoothedLandmarks.length = out.length;
+    return out;
+  }
+
+  function renderSmooth() {
+    const video = document.getElementById("instructorCamera");
+    const overlay = document.getElementById("attendanceOverlay");
+    if (!video || !cameraStream || video.readyState < 2 || !faceLandmarker) {
+      rafId = requestAnimationFrame(renderSmooth); return;
+    }
+    const fw = video.videoWidth || 640;
+    const fh = video.videoHeight || 480;
+    const now = performance.now();
+    if (video.currentTime !== lastVideoTime) {
+      lastVideoTime = video.currentTime;
+      try { lastResult = faceLandmarker.detectForVideo(video, now); } catch (e) { /* skip frame */ }
+    }
+    const faces = facesFromResult(lastResult, fw, fh);
+    if (overlay && overlay.getContext) {
+      const ow = overlay.clientWidth || fw;
+      const oh = overlay.clientHeight || fh;
+      if (overlay.width !== ow) overlay.width = ow;
+      if (overlay.height !== oh) overlay.height = oh;
+      const octx = overlay.getContext("2d");
+      octx.clearRect(0, 0, overlay.width, overlay.height);
+      // object-fit: cover mapping
+      const scale = Math.max(ow / fw, oh / fh);
+      const dw = fw * scale, dh = fh * scale;
+      const ox = (ow - dw) / 2, oy = (oh - dh) / 2;
+      const sx = scale, sy = scale;
+      faces.forEach(function (f) {
+        const lm = f.landmarks || [];
+        if (lm.length > 10 && meshLayout) {
+          const drawEdges = function (edges, stroke, lw) {
+            if (!edges) return;
+            octx.strokeStyle = stroke; octx.lineWidth = lw; octx.beginPath();
+            for (let i = 0; i + 1 < edges.length; i += 2) {
+              const a = edges[i] * 2, b = edges[i + 1] * 2;
+              if (a + 1 >= lm.length || b + 1 >= lm.length) continue;
+              const ax = ox + (lm[a] * fw) * sx, ay = oy + (lm[a + 1] * fh) * sy;
+              const bx = ox + (lm[b] * fw) * sx, by = oy + (lm[b + 1] * fh) * sy;
+              octx.moveTo(ax, ay); octx.lineTo(bx, by);
+            }
+            octx.stroke();
+          };
+          drawEdges(meshLayout.contours, "rgba(155,199,203,0.7)", 1);
+          drawEdges(meshLayout.irises, "rgba(44,112,196,0.9)", 1.2);
+        }
+        const box = f.box || [0, 0, 0, 0];
+        const x = ox + box[0] * sx * fw, y = oy + box[1] * sy * fh;
+        const bw = (box[2] - box[0]) * sx * fw, bh = (box[3] - box[1]) * sy * fh;
+        octx.strokeStyle = "rgb(255,200,0)"; octx.lineWidth = 2; octx.strokeRect(x, y, bw, bh);
+      });
+      overlay.style.display = "block";
+    }
+    rafId = requestAnimationFrame(renderSmooth);
+  }
+
+  async function startRenderLoop() {
+    if (rafId) return;
+    try { await ensureLandmarker(); } catch (e) { /* fall back silently; no landmarks */ }
+    if (!rafId) rafId = requestAnimationFrame(renderSmooth);
   }
 
   function syncCameraLoop() {
@@ -980,11 +948,9 @@
     const active = !!(statusEl && statusEl.classList.contains("success-banner"));
     const overlay = document.getElementById("attendanceOverlay");
     if (active) {
-      startClientCamera().then(function () {
-        if (!cameraLoop) cameraLoop = setInterval(sendCameraFrame, 50);
-      });
+      startClientCamera().then(function () { startRenderLoop(); });
     } else {
-      if (cameraLoop) { clearInterval(cameraLoop); cameraLoop = null; }
+      if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
       if (overlay) { overlay.style.display = "none"; }
       // keep camera preview running if on camera page
     }
