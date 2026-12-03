@@ -199,7 +199,7 @@
           '<div class="input-shell"><input id="wsStudentSearch" type="search" placeholder="Search student name or username..." autocomplete="off"></div>' +
           '<span class="muted small">' + (state.studentId ? "Viewing: <strong>" + esc(state.studentName) + "</strong>" : "Select a student to view their calendar") + '</span>' +
         '</div>' +
-        '<div class="att-student-list" id="wsStudentList"></div>';
+        '<div class="att-student-list" id="wsStudentList" hidden></div>';
       } else {
         html += '<div class="muted small">Your attendance record for this class. Click a day to submit an excuse letter.</div>';
       }
@@ -479,7 +479,7 @@
           postBtn.disabled = false;
           postBtn.textContent = oldText;
           if (res.ok) { App.toast("Announcement posted.", "success"); await renderAnnouncementsPane(); }
-          else { App.toast((res.data && res.data.error) || "Could not post announcement.", "error"); }
+          else { App.toast((res.data && (res.data.error || res.data.detail)) || "Could not post announcement.", "error"); }
         });
       }
       pane.querySelectorAll("[data-ann-del]").forEach(function (btn) {
@@ -489,7 +489,7 @@
           btn.disabled = true;
           const res = await App.api("/api/classes/" + state.classId + "/announcements/" + id, { method: "DELETE" });
           if (res.ok) { App.toast("Announcement deleted.", "success"); await renderAnnouncementsPane(); }
-          else { App.toast((res.data && res.data.error) || "Could not delete.", "error"); btn.disabled = false; }
+          else { App.toast((res.data && (res.data.error || res.data.detail)) || "Could not delete.", "error"); btn.disabled = false; }
         });
       });
     }
