@@ -1067,7 +1067,7 @@ class Scanner:
             if plausible_face(pts):
                 found.append(pts)
 
-        tracks = self._tracks.setdefault("recog:" + owner_id, {})
+        tracks = self._tracks.setdefault("recog:" + str(owner_id), {})
         used = set()
         people = self._people_now()
         names = {p["id"]: p["name"] for p in people}
