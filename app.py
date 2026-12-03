@@ -2372,6 +2372,10 @@ templates.env.filters["fmt_time"] = _fmt_time
 templates.env.filters["fmt_date"] = _fmt_date
 
 
+_user_cache = {}
+USER_CACHE_SECS = 5.0
+
+
 def _user_from_cookie(request: Request):
     token = request.cookies.get("access_token")
     if not token:
@@ -2380,13 +2384,19 @@ def _user_from_cookie(request: Request):
             token = auth.split(" ", 1)[1].strip()
     if not token:
         return None
+    now = time.time()
+    cached = _user_cache.get(token)
+    if cached and now - cached[0] < USER_CACHE_SECS:
+        return cached[1]
     try:
         uid = _token_user_id(token)
         with get_connection() as con:
             row = con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
         if not row or not row["is_active"]:
             return None
-        return user_public(dict(row))
+        user = user_public(dict(row))
+        _user_cache[token] = (now, user)
+        return user
     except Exception:
         return None
 
