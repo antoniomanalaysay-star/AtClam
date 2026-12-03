@@ -767,6 +767,7 @@
   let cameraBusy = false;
   let meshLayout = null;
   let lastFaceLandmarks = [];
+  let smoothedLandmarks = [];
 
   async function startClientCamera() {
     const video = document.getElementById("instructorCamera");
@@ -843,9 +844,9 @@
       canvas.height = h;
       const ctx = canvas.getContext("2d");
       ctx.drawImage(video, 0, 0, w, h);
-      // POST /api/attendance/frame expects JSON FrameIn { image: <base64|data-url> }, not multipart.
+      // POST /api/landmarks/frame expects JSON FrameIn { image: <base64|data-url> }; fast landmark-only path (no DB/attendance).
       const image = canvas.toDataURL("image/jpeg", 0.6);
-      const res = await App.api("/api/attendance/frame", { method: "POST", body: { image: image } });
+      const res = await App.api("/api/landmarks/frame", { method: "POST", body: { image: image } });
       if (res.ok && res.data) {
         if (res.data.mesh_layout) meshLayout = res.data.mesh_layout;
         if (overlay && overlay.getContext) {
@@ -869,6 +870,17 @@
             let lm = f.landmarks || [];
             if (lm.length > 10) lastFaceLandmarks[idx] = lm;
             else if (lastFaceLandmarks[idx]) lm = lastFaceLandmarks[idx];
+            // smooth landmark motion (exponential moving average) for live, stutter-free rendering
+            if (lm.length > 10) {
+              const SMOOTH = 0.5; // 0 = no smoothing, higher = smoother/laggier
+              const prev = smoothedLandmarks[idx];
+              if (prev && prev.length === lm.length) {
+                const out = new Array(lm.length);
+                for (let i = 0; i < lm.length; i++) out[i] = prev[i] + (lm[i] - prev[i]) * SMOOTH;
+                lm = out;
+              }
+              smoothedLandmarks[idx] = lm.slice();
+            }
             newLandmarks[idx] = lm;
             if (lm.length > 10 && meshLayout) {
               const drawEdges = function (edges, stroke, lw) {
@@ -941,6 +953,7 @@
             octx.fillText(label, x + 4, ly);
           });
           lastFaceLandmarks = newLandmarks;
+          smoothedLandmarks = smoothedLandmarks.slice(0, faces.length);
           if (res.data.challenge) {
             octx.fillStyle = "rgba(0,0,0,0.65)";
             octx.fillRect(0, 0, overlay.width, 40);

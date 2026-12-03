@@ -1,16 +1,16 @@
 # AtClam — Classroom Attendance System
 
 Classroom attendance system with a FastAPI backend, web templates, and a Flutter client.  
-Face recognition uses **OpenCV SFace** (`face_recognition_sface_2021dec.onnx`); landmarks use **MediaPipe FaceMesh**; liveness uses blink + motion. **MiniFASNet anti-spoofing has been removed.**
+**Landmark-only mode:** **MediaPipe FaceMesh** 478-point landmarks + OpenCV image processing; **SFace recognition and MiniFASNet anti-spoofing have been removed.** No ONNX model. No face-identity matching or attendance auto-marking; fast `POST /api/landmarks/frame`.
 
 ## Project layout
 
-- `app.py` — consolidated FastAPI backend (auth, classes, attendance, face recognition, scanner, web routes)
+- `app.py` — consolidated FastAPI backend (auth, classes, attendance, landmark scanner, web routes)
 - `Templates/` — web UI templates
 - `static/` — web static assets
 - `flutter_app/` — Flutter client
 - `data/` — local data (legacy SQLite DB, faces/avatars, secrets)
-- `models/` — ONNX model (SFace)
+- `models/` — (no ONNX model needed; MediaPipe FaceMesh is built in)
 - `database_transfer.sql` — PostgreSQL transfer/export SQL (schema + data + face blobs)
 
 ## Requirements
@@ -55,12 +55,11 @@ curl http://127.0.0.1:8000/health
 
 Expected fields include `model_ready`.
 
-## Face recognition
+## Face landmarks (landmark-only mode)
 
-- **SFace** is used for face embeddings/recognition.
-- **MediaPipe FaceMesh** provides 478-point landmarks; liveness uses blink + motion checks (`REQUIRE_BLINK`, `REQUIRE_FACE_MOTION`).
-- **MiniFASNet anti-spoofing has been removed**; no `onnxruntime` needed.
-- The model is loaded from `models/`. If missing, the app attempts to download it on startup.
+- **MediaPipe FaceMesh** provides 478-point landmarks (+ OpenCV); `POST /api/landmarks/frame` is a fast no-DB landmark-only stream.
+- Blink + motion liveness still computed where applicable; **SFace recognition + MiniFASNet anti-spoofing removed**; no `onnxruntime`, no ONNX model.
+- Web + Flutter use `/api/landmarks/frame`; web smooths landmark motion. **No face-identity matching / attendance auto-marking.**
 
 ## Database transfer
 

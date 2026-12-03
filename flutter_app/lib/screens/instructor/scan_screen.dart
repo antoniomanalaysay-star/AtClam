@@ -144,7 +144,7 @@ class _ScanScreenState extends State<ScanScreen> {
   void _startStreaming() {
     _timer?.cancel();
     _timer =
-        Timer.periodic(const Duration(milliseconds: 380), (_) => _sendFrame());
+        Timer.periodic(const Duration(milliseconds: 80), (_) => _sendFrame());
   }
 
   static List<int> _readIndices(Object? value) {
@@ -159,8 +159,8 @@ class _ScanScreenState extends State<ScanScreen> {
     }
     _busy = true;
     try {
-      final bytes = await _liveCamera.captureBytes(maxWidth: 720);
-      final data = await ApiClient.instance.post('/attendance/frame',
+      final bytes = await _liveCamera.captureBytes(maxWidth: 480);
+      final data = await ApiClient.instance.post('/landmarks/frame',
           body: {'image': ApiClient.encodeImage(bytes)});
       if (!mounted) return;
       final announcements = data['announcements'] as List? ?? [];

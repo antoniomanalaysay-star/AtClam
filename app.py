@@ -1,7 +1,7 @@
 """AtClam - single-file FastAPI backend + ThisSystem web UI.
 
-Consolidated backend: config, db, auth, face recognition (SFace),
-scanner, attendance state, notifications, and all routes. (MiniFASNet anti-spoofing removed.)
+Consolidated backend: config, db, auth, landmark-only scanning (MediaPipe FaceMesh; SFace + MiniFASNet removed),
+scanner, attendance state, notifications, and all routes.
 Serves ThisSystem-style templates/static and the Flutter/JSON API.
 """
 from __future__ import annotations
@@ -19,7 +19,7 @@ import threading
 import time
 import urllib.request
 import uuid
-from collections import Counter, deque
+from collections import deque
 from contextlib import asynccontextmanager, closing
 from datetime import date, datetime
 from pathlib import Path
@@ -55,15 +55,7 @@ DB_PATH = DATA / "attendance.db"  # legacy path reference
 load_dotenv(BASE / ".env")
 load_dotenv(BASE / "Backend" / ".env")  # backward compat
 
-# Recognition
-MATCH_THRESHOLD = 0.40
-MATCH_MARGIN = 0.05
-SAME_PERSON_MIN = 0.30
-
-# Stability
-RECOGNIZE_EVERY = 2
-VOTE_WINDOW = 4
-VOTES_NEEDED = 2
+# Landmark-only mode: SFace recognition + MiniFASNet removed; no matching/voting constants
 
 # Liveness
 REQUIRE_BLINK = os.getenv("REQUIRE_BLINK", "1").lower() in ("1", "true", "yes")
@@ -116,9 +108,6 @@ TOKEN_HOURS = int(os.getenv("TOKEN_HOURS", "168"))
 _bearer_prefix = "bearer "
 
 # Models
-SFACE_PATH = MODELS_DIR / "face_recognition_sface_2021dec.onnx"
-SFACE_URL = ("https://github.com/opencv/opencv_zoo/raw/main/models/"
-             "face_recognition_sface/face_recognition_sface_2021dec.onnx")
 
 # ---------------------------------------------------------------------------
 # Database (Postgres with sqlite-style ? placeholders)
@@ -528,7 +517,7 @@ def init_db() -> None:
             )
 
 # ---------------------------------------------------------------------------
-# Face recognition (SFace); MiniFASNet anti-spoofing removed
+# Face landmarks (MediaPipe FaceMesh); SFace + MiniFASNet removed
 # ---------------------------------------------------------------------------
 # Face Mesh landmarks
 FOREHEAD, CHIN, NOSE = 10, 152, 1
@@ -544,31 +533,17 @@ _MESH = mp.solutions.face_mesh
 MESH_CONTOURS_FLAT = [i for edge in _MESH.FACEMESH_CONTOURS for i in edge]
 MESH_IRISES_FLAT = [i for edge in _MESH.FACEMESH_IRISES for i in edge]
 
-_rec = None
-_rec_lock = threading.Lock()
+
 
 
 def load_models():
-    """Load SFace. Downloads missing model if possible."""
-    global _rec
+    """Landmark-only mode: no ONNX model to load."""
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
-
-    # SFace
-    if not SFACE_PATH.exists():
-        try:
-            print(f"Downloading SFace model to {SFACE_PATH}...")
-            urllib.request.urlretrieve(SFACE_URL, SFACE_PATH)
-        except Exception as e:
-            SFACE_PATH.unlink(missing_ok=True)
-            print(f"Could not download SFace ({e}). Save it to {SFACE_PATH}")
-            return False
-    _rec = cv2.FaceRecognizerSF.create(str(SFACE_PATH), "")
-
     return True
 
 
 def face_ready():
-    return _rec is not None
+    return True
 
 
 def unit(v):
@@ -617,8 +592,8 @@ def mesh_layout():
 def overlay_landmarks(pts, w, h):
     out = []
     for x, y in pts[:, :2]:
-        out.append(round(float(x / w), 4))
-        out.append(round(float(y / h), 4))
+        out.append(round(float(x / w), 3))
+        out.append(round(float(y / h), 3))
     return out
 
 
@@ -675,95 +650,11 @@ class BlinkTracker:
         return self.last_blink is not None and now - self.last_blink <= LIVE_SECONDS
 
 
-def face_row(pts):
-    x0, y0 = pts.min(axis=0)
-    x1, y1 = pts.max(axis=0)
-    row = [x0, y0, x1 - x0, y1 - y0,
-           *pts[RIGHT_EYE].mean(axis=0), *pts[LEFT_EYE].mean(axis=0),
-           *pts[NOSE], *pts[MOUTH_CORNER_R], *pts[MOUTH_CORNER_L], 1.0]
-    return np.array([row], dtype=np.float32)
-
-
-def embed(bgr, pts):
-    with _rec_lock:
-        aligned = _rec.alignCrop(bgr, face_row(pts))
-        return unit(_rec.feature(aligned)), aligned
-
-
-def embed_photo(img, mesh):
-    h, w = img.shape[:2]
-    scale = 1280 / max(h, w)
-    if scale < 1:
-        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
-        h, w = img.shape[:2]
-    res = mesh.process(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
-    if not res.multi_face_landmarks:
-        return None, None, "no face found"
-    if len(res.multi_face_landmarks) > 1:
-        return None, None, "more than one face in the photo"
-    pts = points(res.multi_face_landmarks[0], w, h)
-    if not plausible_face(pts):
-        return None, None, "face is too small or unclear"
-    feat, crop = embed(img, pts)
-    return feat, crop, None
-
-
-def identify(feat, people):
-    scores = sorted(((max(float(np.dot(feat, e)) for e in p["embeddings"]), p["id"]) for p in people),
-                    reverse=True)
-    if not scores or scores[0][0] < MATCH_THRESHOLD:
-        return None
-    if len(scores) > 1 and scores[1][0] >= MATCH_THRESHOLD \
-            and scores[0][0] - scores[1][0] < MATCH_MARGIN:
-        return None
-    return scores[0][1]
-
-
 # ---------------------------------------------------------------------------
 # Face utils
 # ---------------------------------------------------------------------------
 def decode_image(raw: bytes):
     return cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
-
-
-def process_photos(blobs: list):
-    if not face_ready():
-        return None, None, "The face model isn't loaded. Check the server console."
-    blobs = list(blobs)
-    if len(blobs) != 3:
-        return None, None, "Please upload exactly 3 photos."
-    feats, crops = [], []
-    with mp.solutions.face_mesh.FaceMesh(
-        static_image_mode=True, max_num_faces=2, min_detection_confidence=0.5
-    ) as mesh:
-        for i, raw in enumerate(blobs, 1):
-            img = decode_image(raw)
-            if img is None:
-                return None, None, f"Photo {i} isn't a readable image."
-            feat, crop, err = embed_photo(img, mesh)
-            if err:
-                return None, None, f"Photo {i}: {err}."
-            feats.append(feat)
-            crops.append(crop)
-    for a in range(3):
-        for b in range(a + 1, 3):
-            if float(np.dot(feats[a], feats[b])) < SAME_PERSON_MIN:
-                return None, None, "Those photos don't look like the same person. Please retake them."
-    best = max(range(3), key=lambda i: crops[i].shape[0] * crops[i].shape[1])
-    return feats, crops[best], None
-
-
-def save_face(student_id: str, feats: list, crop) -> str:
-    with get_connection() as con, con:
-        con.execute(
-            "INSERT INTO students(id, embeddings) VALUES(?, ?) "
-            "ON CONFLICT(id) DO UPDATE SET embeddings=excluded.embeddings",
-            (student_id, json.dumps([f.tolist() for f in feats])),
-        )
-    ok, buf = cv2.imencode(".jpg", crop, [cv2.IMWRITE_JPEG_QUALITY, 92])
-    if ok:
-        save_blob("face", student_id, buf.tobytes())
-    return student_id
 
 
 def load_people() -> list:
@@ -849,6 +740,24 @@ def can_view(user, cls):
             "SELECT 1 FROM enrollments WHERE class_id=? AND user_id=?",
             (cls["id"], user["id"]),
         ).fetchone())
+
+
+_status_cache = {"key": None, "at": 0.0, "val": None}
+STATUS_CACHE_SECS = 0.5
+
+
+def status_cached():
+    now = time.time()
+    a = attendance_active
+    if not a or not a.get("class_id"):
+        return status()
+    key = (a.get("id"), a.get("class_id"), len(a.get("marked", {})))
+    c = _status_cache
+    if c["key"] == key and now - c["at"] < STATUS_CACHE_SECS:
+        return c["val"]
+    val = status()
+    c["key"], c["at"], c["val"] = key, now, val
+    return val
 
 
 def eligible_ids():
@@ -983,9 +892,6 @@ class Track:
         self.prev_c = None
         self.motion = deque(maxlen=MOTION_FRAMES)
         self.blink = BlinkTracker()
-        self.votes = deque(maxlen=VOTE_WINDOW)
-        self.who = None
-        self.n = 0
         self.missed = 0
 
     def update_motion(self, centre, size, now):
@@ -1005,19 +911,14 @@ class Scanner:
     def __init__(self):
         self._mesh = None
         self._mesh_lock = threading.RLock()
-        self._people = []
-        self._people_at = 0.0
         self._tracks = {}
         self._next_id = 0
 
     def load(self) -> bool:
-        ok = load_models()
-        if ok:
-            self.refresh_people()
-        return ok
+        return load_models()
 
     def refresh_people(self):
-        self._people = load_people()
+        return None
 
     def reset(self, owner_id):
         self._tracks.pop(owner_id, None)
@@ -1026,11 +927,28 @@ class Scanner:
     def ready(self) -> bool:
         return face_ready()
 
-    def _people_now(self):
-        if time.time() - self._people_at > 5 or not self._people:
-            self.refresh_people()
-            self._people_at = time.time()
-        return self._people
+    def landmarks(self, raw):
+        """Fast landmark-only path: MediaPipe FaceMesh + minimal payload. No DB, no attendance, no recognition."""
+        raw_frame = decode_image(raw)
+        if raw_frame is None:
+            raise ValueError("That frame isn't a readable image.")
+        frame = enhance_frame(raw_frame)
+        h, w = frame.shape[:2]
+        with self._mesh_lock:
+            result = self._ensure_mesh().process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+        faces = []
+        for lm in result.multi_face_landmarks or []:
+            pts = points(lm, w, h)
+            if not plausible_face(pts):
+                continue
+            x0, y0 = pts.min(axis=0).astype(int)
+            x1, y1 = pts.max(axis=0).astype(int)
+            faces.append({
+                "box": [round(float(x0 / w), 4), round(float(y0 / h), 4),
+                        round(float(x1 / w), 4), round(float(y1 / h), 4)],
+                "landmarks": overlay_landmarks(pts, w, h),
+            })
+        return {"faces": faces, "mesh_layout": mesh_layout(), "width": w, "height": h}
 
     def _ensure_mesh(self):
         if self._mesh is None:
@@ -1062,10 +980,8 @@ class Scanner:
                 found.append(pts)
 
         tracks = self._tracks.setdefault(owner_id, {})
-        used, faces, announced = set(), [], []
-        people = self._people_now()
-        names = {p["id"]: p["name"] for p in people}
-        ids = eligible_ids()
+        used, faces = set(), []
+        announced = []
 
         for pts in found:
             centre = pts[NOSE]
@@ -1080,29 +996,12 @@ class Scanner:
                 tracks[key] = Track()
             track = tracks[key]
             used.add(key)
-            track.c, track.missed, track.n = centre, 0, track.n + 1
+            track.c, track.missed = centre, 0
             track.update_motion(centre, size, now)
             track.blink.update(openness(pts), now)
 
-            if face_ready() and people and track.n % RECOGNIZE_EVERY == 0:
-                track.votes.append(identify(embed(frame, pts)[0], people))
-                top, count = Counter(track.votes).most_common(1)[0]
-                track.who = None if count < VOTES_NEEDED else (top or "unknown")
-
             live_ok = ((not REQUIRE_BLINK) or track.blink.is_live(now)) and track.has_motion(now)
-            if track.who is None:
-                label, state = "Checking...", "checking"
-            elif track.who == "unknown" or (ids is not None and track.who not in ids):
-                label, state = "Unknown", "unknown"
-            elif live_ok:
-                name = names.get(track.who, "?")
-                label, state = name, "present"
-                status_marked = mark_present(track.who)
-                if status_marked is not None:
-                    first = name.split()[0] if name.split() else name
-                    announced.append({"id": track.who, "name": name, "first_name": first, "status": status_marked})
-            else:
-                label, state = names.get(track.who, "?") + " · blink", "blink"
+            label, state = "Face", ("live" if live_ok else "checking")
 
             x0, y0 = pts.min(axis=0).astype(int)
             x1, y1 = pts.max(axis=0).astype(int)
@@ -1119,7 +1018,7 @@ class Scanner:
                 if tracks[key].missed > FRAMES_TO_LOSE:
                     del tracks[key]
 
-        snap = status()
+        snap = status_cached()
         return {"faces": faces, "roster": snap["roster"], "session": snap["active"],
                 "model_ready": face_ready(),
                 "announcements": announced, "mesh_layout": mesh_layout(),
@@ -1273,32 +1172,7 @@ def auth_change_password(data: PasswordIn, user: dict = Depends(get_current_user
 
 @auth_router.post("/photos")
 def auth_upload_photos(data: PhotosIn, user: dict = Depends(get_current_user)):
-    if user["role"] != "student":
-        raise HTTPException(status_code=403, detail="Only students register face photos.")
-    blobs = []
-    for p in data.photos[:3]:
-        try:
-            raw = base64.b64decode(p.split(",", 1)[-1], validate=True)
-        except Exception:
-            raise HTTPException(status_code=400, detail="One of the photos could not be read.")
-        blobs.append(raw)
-    feats, crop, err = process_photos(blobs)
-    if err:
-        raise HTTPException(status_code=400, detail=err)
-    people = [p for p in load_people() if p.get("id") != user.get("student_id")]
-    for feat in feats:
-        match_id = identify(feat, people)
-        if match_id:
-            match_name = next((p.get("name") for p in people if p.get("id") == match_id), "another account")
-            raise HTTPException(status_code=409, detail=f"This face is already registered ({match_name}).")
-    sid = user.get("student_id") or f"s_{uuid.uuid4().hex[:12]}"
-    with get_connection() as con, con:
-        con.execute("INSERT INTO students(id,name,embeddings) VALUES(?,?,?) ON CONFLICT(id) DO NOTHING",
-                    (sid, user["name"], "[]"))
-        con.execute("UPDATE users SET student_id=? WHERE id=?", (sid, user["id"]))
-    save_face(sid, feats, crop)
-    scanner.refresh_people()
-    return {"ok": True, "has_face": True}
+    raise HTTPException(status_code=503, detail="Face recognition (SFace) has been removed; face-photo enrollment is disabled.")
 
 
 # ---- avatar / files ----
@@ -2263,22 +2137,7 @@ async def web_register(request: Request):
     except Exception as e:
         return JSONResponse({"ok": False, "error": str(e)}, status_code=400)
 
-    # If photos provided, validate them and check for duplicate face before creating account
-    feats, crop = None, None
-    if photo_blobs:
-        if not face_ready():
-            return JSONResponse({"ok": False, "error": "Face model is not ready on the server. Try again in a moment."}, status_code=503)
-        feats, crop, err = process_photos(photo_blobs)
-        if err:
-            return JSONResponse({"ok": False, "error": err}, status_code=400)
-        # Check if this face already exists in the system
-        people = load_people()
-        for feat in feats:
-            match_id = identify(feat, people)
-            if match_id:
-                match_name = next((p.get("name") for p in people if p.get("id") == match_id), "another account")
-                return JSONResponse({"ok": False, "error": f"This face is already registered ({match_name}). If this is you, sign in or ask an admin for help."}, status_code=409)
-
+    # SFace removed; optional photos accepted but not used for face registration.
     try:
         with get_connection() as con, con:
             cur = con.execute(
@@ -2287,25 +2146,11 @@ async def web_register(request: Request):
                 (full_name, username, email, hash_password(password), "student", "", section, time.time()),
             )
             uid = cur.lastrowid
-            if feats and crop is not None:
-                sid = f"s_{uuid.uuid4().hex[:12]}"
-                con.execute("INSERT INTO students(id,name,embeddings) VALUES(?,?,?)",
-                            (sid, full_name, "[]"))
-                con.execute("UPDATE users SET student_id=? WHERE id=?", (sid, uid))
-                row = con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-            else:
-                row = con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+            row = con.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
     except Exception as e:
         if "UNIQUE" in str(e).upper():
             return JSONResponse({"ok": False, "error": "That email/username is already registered."}, status_code=409)
         return JSONResponse({"ok": False, "error": "Sign up failed. Please try again."}, status_code=500)
-
-    if feats and crop is not None and row.get("student_id"):
-        try:
-            save_face(row["student_id"], feats, crop)
-            scanner.refresh_people()
-        except Exception as e:
-            return JSONResponse({"ok": False, "error": f"Account created, but saving face failed: {e}"}, status_code=500)
 
     pub = user_public(row)
     token = create_token(row["id"])
@@ -2568,6 +2413,17 @@ app.include_router(auth_router)
 app.include_router(files_router)
 app.include_router(classes_router)
 app.include_router(attendance_router)
+
+@app.post("/api/landmarks/frame")
+def landmarks_frame(data: FrameIn, user: dict = Depends(require_role("admin", "instructor"))):
+    """Lightweight landmark-only stream: no DB, no attendance, no recognition. Send frames as fast as you like."""
+    raw = _b64(data.image)
+    try:
+        return scanner.landmarks(raw)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
 app.include_router(notif_router)
 app.include_router(admin_router)
 app.include_router(camera_router)
