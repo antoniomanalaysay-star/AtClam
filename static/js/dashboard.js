@@ -34,7 +34,7 @@
     return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
   }
 
-  function renderCalendarGrid(ym, days, filter, canEdit, onPickDay, schedules) {
+  function renderCalendarGrid(ym, days, filter, canEdit, onPickDay) {
     const parts = ym.split("-");
     const year = parseInt(parts[0], 10);
     const month = parseInt(parts[1], 10) - 1;
@@ -44,12 +44,6 @@
     const total = last.getDate();
     const today = todayYMD();
     const dows = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    // scheduled weekdays (class.schedules day_of_week 0=Mon..6=Sun -> JS getDay 0=Sun..6=Sat); empty = all days scheduled
-    const schedSet = new Set();
-    (schedules || []).forEach(function (sch) {
-      const d = Number(sch.day_of_week);
-      if (!isNaN(d)) schedSet.add((d + 1) % 7);
-    });
     let html = '<div class="att-cal-grid">';
     dows.forEach(function (d) { html += '<div class="att-cal-dow">' + d + "</div>"; });
     for (let i = 0; i < startDow; i++) html += '<div class="att-day void"></div>';
@@ -59,11 +53,9 @@
       const st = rec ? rec.status : "";
       const hidden = filter && filter !== "all" && st !== filter;
       const classes = ["att-day"];
-      const isSched = schedSet.size === 0 || schedSet.has(new Date(year, month, day).getDay());
-      classes.push(isSched ? "sched" : "no-sched"); // scheduled=front(default/black), no schedule=back/gray
       if (st) classes.push("status-" + st);
       if (ymd === today) classes.push("today");
-      if (canEdit && isSched) classes.push("editable");
+      if (canEdit) classes.push("editable");
       if (hidden) classes.push("void");
       const label = st ? st.charAt(0).toUpperCase() + st.slice(1) : "";
       html += '<div class="' + classes.join(" ") + '" data-cal-date="' + ymd + '" data-cal-status="' + esc(st) + '">';
@@ -227,7 +219,7 @@
         '</div>' +
       '</div>';
 
-      html += '<div id="wsCalGrid">' + (state.studentId ? renderCalendarGrid(state.month, state.days, state.filter, !!state.studentId, null, (state.info && state.info.schedules) || []) : '<div class="empty-state">Select a student to view their attendance calendar.</div>') + '</div>';
+      html += '<div id="wsCalGrid">' + (state.studentId ? renderCalendarGrid(state.month, state.days, state.filter, !!state.studentId, null) : '<div class="empty-state">Select a student to view their attendance calendar.</div>') + '</div>';
       html += '<div class="att-legend"><span><i class="att-dot present"></i>Present</span><span><i class="att-dot late"></i>Late</span><span><i class="att-dot absent"></i>Absent</span><span><i class="att-dot excused"></i>Excused</span></div>';
       if (canEdit) html += '<div class="muted small">Click a day to edit this student\'s attendance status.</div>';
       if (!isStaff) html += '<div class="muted small">Legend: green = present, yellow = late, red = absent, blue = excused. Click a day to send an excuse letter for that date.</div>';
@@ -323,7 +315,7 @@
 
       document.querySelectorAll("#wsCalGrid [data-cal-date]").forEach(function (cell) {
         cell.addEventListener("click", function () {
-          if (cell.classList.contains("void") || cell.classList.contains("no-sched")) return;
+          if (cell.classList.contains("void")) return;
           const ymd = cell.getAttribute("data-cal-date");
           const current = cell.getAttribute("data-cal-status") || "";
           if (isStaff) {
@@ -821,7 +813,6 @@
   }
 
   function stopClientCamera() {
-    stopRecognitionLoop();
     if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
     if (cameraStream) {
       cameraStream.getTracks().forEach(function (t) { t.stop(); });
@@ -950,34 +941,7 @@
     if (rafId) return;
     try { await ensureLandmarker(); } catch (e) { /* fall back silently; no landmarks */ }
     if (!rafId) rafId = requestAnimationFrame(renderSmooth);
-    startRecognitionLoop();
   }
-
-  // ---- async SFace recognition + attendance, decoupled from landmark rendering ----
-  let recogTimer = null;
-  async function sendRecognitionFrame() {
-    const video = document.getElementById("instructorCamera");
-    const canvas = document.getElementById("attendanceCapture");
-    if (!video || !canvas || !cameraStream || video.readyState < 2) return;
-    const srcW = video.videoWidth || 640, srcH = video.videoHeight || 480;
-    const maxW = 480, scale = srcW > maxW ? maxW / srcW : 1;
-    const w = Math.round(srcW * scale), h = Math.round(srcH * scale);
-    canvas.width = w; canvas.height = h;
-    const ctx = canvas.getContext("2d"); ctx.drawImage(video, 0, 0, w, h);
-    const image = canvas.toDataURL("image/jpeg", 0.6);
-    try {
-      const res = await App.api("/api/recognize", { method: "POST", body: { image: image } });
-      if (res.ok && res.data && res.data.announcements && res.data.announcements.length) {
-        window.dispatchEvent(new CustomEvent("attendance:refresh"));
-      }
-    } catch (e) { /* recognition is best-effort; landmarks keep rendering */ }
-  }
-  function startRecognitionLoop() {
-    if (recogTimer) return;
-    recogTimer = setInterval(sendRecognitionFrame, 700);
-    sendRecognitionFrame();
-  }
-  function stopRecognitionLoop() { if (recogTimer) { clearInterval(recogTimer); recogTimer = null; } }
 
   function syncCameraLoop() {
     const statusEl = document.getElementById("attendanceStatus");
@@ -986,7 +950,6 @@
     if (active) {
       startClientCamera().then(function () { startRenderLoop(); });
     } else {
-      stopRecognitionLoop();
       if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
       if (overlay) { overlay.style.display = "none"; }
       // keep camera preview running if on camera page
