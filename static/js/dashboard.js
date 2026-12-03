@@ -968,7 +968,7 @@
     const overlay = document.getElementById("attendanceOverlay");
     if (active) {
       startClientCamera().then(function () {
-        if (!cameraLoop) cameraLoop = setInterval(sendCameraFrame, 500);
+        if (!cameraLoop) cameraLoop = setInterval(sendCameraFrame, 100);
       });
     } else {
       if (cameraLoop) { clearInterval(cameraLoop); cameraLoop = null; }

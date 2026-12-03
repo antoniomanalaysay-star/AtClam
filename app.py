@@ -1218,7 +1218,8 @@ class Scanner:
         snap = status()
         return {"faces": faces, "roster": snap["roster"], "session": snap["active"],
                 "model_ready": face_ready(), "antispoof_ready": antispoof_ready(),
-                "announcements": announced, "mesh_layout": mesh_layout()}
+                "announcements": announced, "mesh_layout": mesh_layout(),
+                "width": w, "height": h}
 
 
 scanner = Scanner()
