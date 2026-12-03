@@ -1676,7 +1676,10 @@ def _manage(cid, user):
 @attendance_router.post("/start")
 def attendance_start(data: StartIn, user: dict = Depends(require_role("admin", "instructor"))):
     c = _manage(data.class_id, user)
-    info = start(c["name"], user["id"], c["id"])
+    try:
+        info = start(c["name"], user["id"], c["id"])
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
     return {"ok": True, "session": info}
 
 
@@ -1684,7 +1687,10 @@ def attendance_start(data: StartIn, user: dict = Depends(require_role("admin", "
 def attendance_end(user: dict = Depends(require_role("admin", "instructor"))):
     if not attendance_active:
         return {"ok": True}
-    return end(user["id"])
+    try:
+        return end(user["id"])
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @attendance_router.get("/status")
@@ -2226,12 +2232,18 @@ def compat_attendance_session_post(data: _CompatSessionIn, user: dict = Depends(
         if not data.class_id:
             raise HTTPException(status_code=400, detail="class_id is required")
         c = _manage(data.class_id, user)
-        info = start(c["name"], user["id"], c["id"])
+        try:
+            info = start(c["name"], user["id"], c["id"])
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
         return {"ok": True, "session": info}
     if action in ("end", "stop"):
         if not attendance_active:
             return {"ok": True}
-        return {"ok": True, **end(user["id"])}
+        try:
+            return {"ok": True, **end(user["id"])}
+        except ValueError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     raise HTTPException(status_code=400, detail="Unknown action")
 
 

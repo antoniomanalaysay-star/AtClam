@@ -146,7 +146,7 @@
             window.dispatchEvent(new CustomEvent("attendance:refresh"));
           } else {
             if (btn) { btn.disabled = false; btn.textContent = "Start attendance"; }
-            App.toast((res.data && res.data.error) || "Could not start attendance.", "error");
+            App.toast((res.data && (res.data.error || res.data.detail)) || "Could not start attendance.", "error");
           }
         }
       });
@@ -690,7 +690,7 @@
     if (action === "start") {
       const classId = selectedAttendanceClassId();
       if (!classId) { App.toast("Select a class before starting attendance.", "error"); if (btn) { btn.disabled = false; btn.innerHTML = oldHtml; } return; }
-      body.class_id = parseInt(classId, 10);
+      body.class_id = classId; // classes.id is TEXT (uuid), not a number
     }
     const result = await App.api("/api/attendance/session", { method: "POST", body: body });
     if (btn) { btn.innerHTML = oldHtml; }
@@ -700,7 +700,7 @@
       loadAttendance();
     } else {
       if (btn) btn.disabled = false;
-      App.toast((result.data && result.data.error) || "Could not change the session.", "error");
+      App.toast((result.data && (result.data.error || result.data.detail)) || "Could not change the session.", "error");
     }
   }
 
