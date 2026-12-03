@@ -2478,13 +2478,13 @@ def web_dashboard(request: Request):
         return RedirectResponse("/login", status_code=302)
     role = user.get("role", "student")
     tpl = "admin_dashboard.html" if role == "admin" else "instructor_dashboard.html" if role == "instructor" else "student_dashboard.html"
-    # Instructor/admin class list for the server-rendered grid (template uses `classes`).
+    # Server-rendered class grid (template uses `classes`).
+    # instructor -> owned classes; admin -> all; student -> joined (enrollments).
     classes = []
-    if role in ("instructor", "admin"):
-        try:
-            classes = list_classes(user)
-        except Exception:
-            classes = []
+    try:
+        classes = list_classes(user)
+    except Exception:
+        classes = []
     return templates.TemplateResponse(request, tpl, {"user": user, "classes": classes})
 
 

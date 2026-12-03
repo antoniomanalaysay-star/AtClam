@@ -165,7 +165,7 @@
         App.toast('Joined ' + ((result.data && result.data.name) || 'the class') + '!', 'success');
         setTimeout(function () { window.location.reload(); }, 350);
       } else {
-        joinErrorText.textContent = (result.data && result.data.error) || 'Could not join the class.';
+        joinErrorText.textContent = (result.data && (result.data.error || result.data.detail)) || 'Could not join the class.';
         joinError.hidden = false;
       }
     });

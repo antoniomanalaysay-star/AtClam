@@ -161,7 +161,13 @@
     async function loadStudents() {
       if (!isStaff) return;
       const res = await App.api("/api/classes/" + state.classId + "/students");
-      if (res.ok && res.data && res.data.students) state.students = res.data.students;
+      // GET /api/classes/{cid}/students returns a list; tolerate {students:[...]} too.
+      if (res.ok && Array.isArray(res.data)) state.students = res.data;
+      else if (res.ok && res.data && Array.isArray(res.data.students)) state.students = res.data.students;
+      else state.students = [];
+      // Refresh student picker if it's currently rendered.
+      if (document.getElementById("wsStudentList")) renderStudentList("");
+      if (document.getElementById("wsStudentSelect")) renderStudentSelect();
     }
 
     async function loadCalendar() {
@@ -189,6 +195,7 @@
 
       if (isStaff) {
         html += '<div class="att-student-picker">' +
+          '<div class="input-shell"><select id="wsStudentSelect"><option value="">Select a student…</option></select></div>' +
           '<div class="input-shell"><input id="wsStudentSearch" type="search" placeholder="Search student name or username..." autocomplete="off"></div>' +
           '<span class="muted small">' + (state.studentId ? "Viewing: <strong>" + esc(state.studentName) + "</strong>" : "Select a student to view their calendar") + '</span>' +
         '</div>' +
@@ -219,6 +226,17 @@
 
       pane.innerHTML = html;
       bindCalendarPane();
+      renderStudentSelect();
+    }
+
+    function renderStudentSelect() {
+      const sel = document.getElementById("wsStudentSelect");
+      if (!sel) return;
+      sel.innerHTML = '<option value="">Select a student…</option>' + state.students.map(function (s) {
+        const active = String(s.id) === String(state.studentId) ? " selected" : "";
+        const label = esc(s.full_name || s.username || "") + (s.username ? " (" + esc(s.username) + ")" : "");
+        return '<option value="' + s.id + '"' + active + '>' + label + '</option>';
+      }).join("");
     }
 
     function filterBtn(value, label) {
@@ -275,6 +293,24 @@
       if (search) {
         search.addEventListener("input", function () { renderStudentList(search.value); });
         renderStudentList("");
+      }
+
+      const studentSel = document.getElementById("wsStudentSelect");
+      if (studentSel) {
+        studentSel.addEventListener("change", async function () {
+          if (!studentSel.value) {
+            state.studentId = null; state.studentName = "";
+            await loadCalendar(); renderCalendarPane();
+            if (state.tab === "excuses") { await loadExcuses(); renderExcusesPane(); }
+            return;
+          }
+          state.studentId = parseInt(studentSel.value, 10);
+          const st = state.students.find(function (x) { return String(x.id) === String(state.studentId); });
+          state.studentName = st ? (st.full_name || st.username) : "";
+          await loadCalendar();
+          renderCalendarPane();
+          if (state.tab === "excuses") { await loadExcuses(); renderExcusesPane(); }
+        });
       }
 
       document.querySelectorAll("#wsCalGrid [data-cal-date]").forEach(function (cell) {
