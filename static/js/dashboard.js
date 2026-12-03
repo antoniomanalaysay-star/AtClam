@@ -813,6 +813,7 @@
   }
 
   function stopClientCamera() {
+    stopRecognitionLoop();
     if (rafId) { cancelAnimationFrame(rafId); rafId = null; }
     if (cameraStream) {
       cameraStream.getTracks().forEach(function (t) { t.stop(); });
@@ -930,7 +931,13 @@
         const box = f.box || [0, 0, 0, 0];
         const x = ox + box[0] * sx * fw, y = oy + box[1] * sy * fh;
         const bw = (box[2] - box[0]) * sx * fw, bh = (box[3] - box[1]) * sy * fh;
-        octx.strokeStyle = "rgb(255,200,0)"; octx.lineWidth = 2; octx.strokeRect(x, y, bw, bh);
+        // recognition status on square: unknown red, checking/blink yellow, present green
+        const rec = lastRecog[0]; const st = (rec && rec.state) || "checking";
+        const col = st === "present" ? "rgb(0,200,0)" : (st === "unknown" ? "rgb(255,0,0)" : "rgb(255,200,0)");
+        octx.strokeStyle = col; octx.lineWidth = 2; octx.strokeRect(x, y, bw, bh);
+        const label = st === "unknown" ? "Unknown" : (st === "present" ? ((rec && rec.name) || "Present") : (st === "blink" ? "Blink" : "Checking..."));
+        octx.font = "14px sans-serif"; const tw = octx.measureText(label).width; const ly = Math.max(18, y - 8);
+        octx.fillStyle = col; octx.fillRect(x, ly - 14, tw + 8, 18); octx.fillStyle = "#fff"; octx.fillText(label, x + 4, ly);
       });
       overlay.style.display = "block";
     }
@@ -941,7 +948,31 @@
     if (rafId) return;
     try { await ensureLandmarker(); } catch (e) { /* fall back silently; no landmarks */ }
     if (!rafId) rafId = requestAnimationFrame(renderSmooth);
+    startRecognitionLoop();
   }
+
+  // ---- async SFace recognition + attendance, decoupled from smooth rendering ----
+  let recogTimer = null; let lastRecog = []; let recogBusy = false;
+  async function sendRecognitionFrame() {
+    if (recogBusy) return;
+    const video = document.getElementById("instructorCamera"); const canvas = document.getElementById("attendanceCapture");
+    if (!video || !canvas || !cameraStream || video.readyState < 2) return;
+    recogBusy = true;
+    try {
+      const srcW = video.videoWidth || 640, srcH = video.videoHeight || 480, maxW = 480, sc = srcW > maxW ? maxW / srcW : 1;
+      const w = Math.round(srcW * sc), h = Math.round(srcH * sc); canvas.width = w; canvas.height = h;
+      canvas.getContext("2d").drawImage(video, 0, 0, w, h);
+      const image = canvas.toDataURL("image/jpeg", 0.6);
+      const res = await App.api("/api/recognize", { method: "POST", body: { image: image } });
+      if (res.ok && res.data) {
+        lastRecog = res.data.faces || [];
+        if (res.data.announcements && res.data.announcements.length) window.dispatchEvent(new CustomEvent("attendance:refresh"));
+      }
+    } catch (e) { /* recognition best-effort; landmarks keep rendering */ }
+    finally { recogBusy = false; }
+  }
+  function startRecognitionLoop() { if (recogTimer) return; recogTimer = setInterval(sendRecognitionFrame, 700); sendRecognitionFrame(); }
+  function stopRecognitionLoop() { if (recogTimer) { clearInterval(recogTimer); recogTimer = null; } }
 
   function syncCameraLoop() {
     const statusEl = document.getElementById("attendanceStatus");
