@@ -1,4 +1,3 @@
-
 name: Build AtClam Android APK
 
 on:
@@ -31,6 +30,12 @@ jobs:
         working-directory: flutter_app
         run: flutter pub get
 
+      - name: Check Gradle wrapper version
+        working-directory: flutter_app/android
+        run: |
+          cat gradle/wrapper/gradle-wrapper.properties
+          ./gradlew --version
+
       - name: Build Debug APK
         working-directory: flutter_app
         run: flutter build apk --debug
@@ -39,4 +44,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AtClam-debug-apk
-          path: flutter_app/build/app/outputs/flutter-apk/app-debug.apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
