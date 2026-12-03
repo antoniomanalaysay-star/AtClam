@@ -872,7 +872,7 @@
             else if (lastFaceLandmarks[idx]) lm = lastFaceLandmarks[idx];
             // smooth landmark motion (exponential moving average) for live, stutter-free rendering
             if (lm.length > 10) {
-              const SMOOTH = 0.5; // 0 = no smoothing, higher = smoother/laggier
+              const SMOOTH = 0.7; // 0 = no smoothing, higher = more responsive; ~0.5-0.7 smooth + snappy
               const prev = smoothedLandmarks[idx];
               if (prev && prev.length === lm.length) {
                 const out = new Array(lm.length);
