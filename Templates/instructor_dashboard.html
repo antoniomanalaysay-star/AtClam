@@ -82,6 +82,7 @@
         <label class="camera-tool-label" for="cameraDeviceSelect">Camera</label>
         <select id="cameraDeviceSelect"><option value="">Default camera</option></select>
         <button type="button" class="btn btn-outline btn-sm" id="retryCameraBtn">{{ icon('refresh', 14) }} Retry</button>
+        <button type="button" class="btn btn-outline btn-sm" id="copyCameraReportBtn" hidden title="Copy camera diagnostics for support">{{ icon('copy', 14) }} Copy report</button>
       </div>
       <p class="camera-hint" style="margin-top:10px">Uses your device camera. Students are detected one by one; complete the liveness check to mark attendance.</p>
       <div class="error-banner camera-error" id="cameraError" hidden>

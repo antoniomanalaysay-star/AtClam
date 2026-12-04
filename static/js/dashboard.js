@@ -787,11 +787,19 @@
 
   // ---- camera lifecycle: pick a device, explain failures, retry without reload ----
   async function cameraSnapshot() {
-    const info = { secure: !!window.isSecureContext, inputs: [], permission: "unknown", labels: false };
+    const info = {
+      secure: !!window.isSecureContext,
+      inputs: [], audio: [], all: [],
+      permission: "unknown", labels: false,
+      ua: navigator.userAgent || "",
+      platform: (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || ""
+    };
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
         const devices = await navigator.mediaDevices.enumerateDevices();
+        info.all = devices;
         info.inputs = devices.filter(function (d) { return d.kind === "videoinput"; });
+        info.audio = devices.filter(function (d) { return d.kind === "audioinput"; });
         info.labels = info.inputs.some(function (d) { return !!d.label; });
       }
     } catch (e) { /* ignore */ }
@@ -808,16 +816,23 @@
     const ua = navigator.userAgent || "";
     const nav = navigator.userAgentData && navigator.userAgentData.platform;
     const plat = nav || navigator.platform || "";
-    const isIPad = /iPad/.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/.test(plat));
+    const isIPad = /iPad/i.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/i.test(plat));
+    const isAndroid = /Android/i.test(ua);
+    const isIOS = /iPhone|iPad|iPod/i.test(ua) || isIPad;
+    const isMac = !isIOS && (/Macintosh|Mac OS X|macOS/i.test(ua) || /Mac/i.test(plat));
+    const isWindows = !isIOS && (/Windows NT|Windows/i.test(ua) || /Win/i.test(plat));
+    const isChromeOS = !isAndroid && /CrOS/i.test(ua);
+    const isLinux = !isAndroid && !isChromeOS && (/X11|Linux/i.test(ua) || /Linux/i.test(plat)) && !isMac && !isWindows;
     const p = {
-      isIOS: /iPhone|iPad|iPod/.test(ua) || isIPad,
-      isAndroid: /Android/.test(ua),
-      isMac: /Mac/.test(plat) && !isIPad,
-      isWindows: /Win/.test(plat),
-      isLinux: /Linux/.test(plat) && !/Android/.test(ua),
+      isIOS: isIOS,
+      isAndroid: isAndroid,
+      isMac: isMac,
+      isWindows: isWindows,
+      isChromeOS: isChromeOS,
+      isLinux: isLinux,
       inApp: /FBAN|FBAV|Instagram|Line\/|Twitter|Snapchat|Pinterest|MicroMessenger|; wv\)/i.test(ua),
       browser: "browser",
-      label: "this device"
+      label: "unknown OS"
     };
     if (/Edg\//.test(ua)) p.browser = "Edge";
     else if (/OPR\//.test(ua)) p.browser = "Opera";
@@ -828,6 +843,7 @@
     if (p.inApp) p.browser = "an in-app browser";
     if (p.isIOS) p.label = isIPad ? "iPadOS" : "iOS";
     else if (p.isAndroid) p.label = "Android";
+    else if (p.isChromeOS) p.label = "ChromeOS";
     else if (p.isMac) p.label = "macOS";
     else if (p.isWindows) p.label = "Windows";
     else if (p.isLinux) p.label = "Linux";
@@ -843,11 +859,15 @@
       tips.push("iPhone/iPad: Settings > Safari > Camera > Ask (or Allow), then reload. On iOS only Safari/WebKit browsers can use the camera.");
     } else if (p.isMac) {
       tips.push("macOS: System Settings > Privacy & Security > Camera - turn ON the exact browser you are using (" + p.browser + ").");
-      tips.push("Then press Command+Q to fully quit that browser and reopen it. Changing the toggle does not affect an already-running browser.");
+      tips.push("If it is already ON: press Command+Q to fully quit " + p.browser + ", reopen it, and revisit this page. A browser that was already running keeps the old permission.");
+      tips.push("Also check the browser's own camera setting (Chrome: chrome://settings/content/camera) and test in Safari. If Safari sees the camera, it is Chrome-specific.");
       tips.push("The padlock/site permission is separate: macOS must allow the browser itself before any site can see a camera.");
     } else if (p.isWindows) {
       tips.push("Windows: Settings > Privacy & security > Camera - turn on 'Camera access', 'Let apps access your camera', and 'Let desktop apps access your camera'.");
-      tips.push("Then in the browser open the padlock/site settings, set Camera to Allow, and restart the browser.");
+      tips.push("'Let desktop apps access your camera' is the one that affects Chrome; if the Windows Camera app works but the browser does not, that toggle is usually off.");
+      tips.push("Then open the browser's camera settings (Chrome: chrome://settings/content/camera), set the site to Allow, and restart the browser.");
+    } else if (p.isChromeOS) {
+      tips.push("ChromeOS: Settings > Privacy and security > Camera - make sure the browser/site is allowed, then reload.");
     } else if (p.isAndroid) {
       tips.push("Android: Settings > Apps > the browser you are using > Permissions > Camera > Allow, then reload.");
     } else {
@@ -862,16 +882,51 @@
     const errBox = document.getElementById("cameraError");
     const errText = document.getElementById("cameraErrorText");
     const diag = document.getElementById("cameraDiag");
+    const copyBtn = document.getElementById("copyCameraReportBtn");
     if (errText) errText.textContent = title;
     if (diag) diag.innerHTML = (notes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("");
+    if (copyBtn) copyBtn.hidden = false;
     if (errBox) errBox.hidden = false;
   }
 
   function clearCameraError() {
     const errBox = document.getElementById("cameraError");
     const diag = document.getElementById("cameraDiag");
+    const copyBtn = document.getElementById("copyCameraReportBtn");
     if (errBox) errBox.hidden = true;
     if (diag) diag.innerHTML = "";
+    if (copyBtn) copyBtn.hidden = true;
+  }
+
+  function cameraReportText() {
+    const titleEl = document.getElementById("cameraErrorText");
+    const lines = ["AtClam camera report"];
+    if (titleEl && titleEl.textContent) lines.push(titleEl.textContent);
+    Array.prototype.forEach.call(document.querySelectorAll("#cameraDiag li"), function (li) {
+      lines.push("- " + li.textContent);
+    });
+    lines.push("User agent: " + (navigator.userAgent || ""));
+    return lines.join("\n");
+  }
+
+  async function copyCameraReport() {
+    const text = cameraReportText();
+    try {
+      await navigator.clipboard.writeText(text);
+      App.toast("Camera report copied.", "success");
+      return;
+    } catch (e) { /* clipboard may be blocked; fall back below */ }
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.top = "-1000px";
+    document.body.appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch (e) { ok = false; }
+    document.body.removeChild(ta);
+    App.toast(ok ? "Camera report copied." : "Could not copy the report.", ok ? "success" : "error");
   }
 
   async function refreshCameraDevices() {
@@ -977,6 +1032,7 @@
         ? "Secure context: yes (HTTPS or localhost)."
         : "Secure context: NO - camera needs HTTPS or http://localhost.");
       notes.push("Cameras visible to this browser: " + info.inputs.length + ".");
+      notes.push("Audio inputs visible: " + info.audio.length + ".");
       if (info.permission !== "unknown") notes.push("Browser camera permission: " + info.permission + ".");
       if (!info.labels && info.inputs.length > 0) notes.push("Camera names stay hidden until you grant permission.");
 
@@ -1422,6 +1478,8 @@
     if (sel) sel.addEventListener("change", function () { loadAttendance(); });
     const retryCam = document.getElementById("retryCameraBtn");
     if (retryCam) retryCam.addEventListener("click", function () { startClientCamera(true); });
+    const copyReport = document.getElementById("copyCameraReportBtn");
+    if (copyReport) copyReport.addEventListener("click", copyCameraReport);
     const camSel = document.getElementById("cameraDeviceSelect");
     if (camSel) camSel.addEventListener("change", function () {
       cameraDeviceId = camSel.value || "";
