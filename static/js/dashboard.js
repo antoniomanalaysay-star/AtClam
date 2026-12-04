@@ -792,7 +792,8 @@
       inputs: [], audio: [], all: [],
       permission: "unknown", labels: false,
       ua: navigator.userAgent || "",
-      platform: (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || ""
+      platform: (navigator.userAgentData && navigator.userAgentData.platform) || navigator.platform || "",
+      brands: ((navigator.userAgentData && navigator.userAgentData.brands) || []).map(function (b) { return b.brand; })
     };
     try {
       if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
@@ -831,16 +832,20 @@
       isChromeOS: isChromeOS,
       isLinux: isLinux,
       inApp: /FBAN|FBAV|Instagram|Line\/|Twitter|Snapchat|Pinterest|MicroMessenger|; wv\)/i.test(ua),
+      embedded: /Electron\//i.test(ua) || /\bwv\b/i.test(ua) || /FBAN|FBAV|Instagram|Line\/|MicroMessenger/i.test(ua),
       browser: "browser",
       label: "unknown OS"
     };
+    const brands = ((navigator.userAgentData && navigator.userAgentData.brands) || []).map(function (b) { return b.brand; });
+    const hasGoogleChrome = brands.indexOf("Google Chrome") !== -1;
     if (/Edg\//.test(ua)) p.browser = "Edge";
     else if (/OPR\//.test(ua)) p.browser = "Opera";
     else if (/Firefox|FxiOS/.test(ua)) p.browser = "Firefox";
     else if (/CriOS/.test(ua)) p.browser = "Chrome (iOS)";
-    else if (/Chrome|Chromium/.test(ua)) p.browser = "Chrome";
+    else if (/Chrome|Chromium/.test(ua)) p.browser = hasGoogleChrome || brands.length === 0 ? "Chrome" : "a Chromium-based browser";
     else if (/Safari/.test(ua)) p.browser = "Safari";
-    if (p.inApp) p.browser = "an in-app browser";
+    if (p.embedded) p.inApp = true;
+    if (p.inApp) p.browser = "an in-app/app-embedded browser";
     if (p.isIOS) p.label = isIPad ? "iPadOS" : "iOS";
     else if (p.isAndroid) p.label = "Android";
     else if (p.isChromeOS) p.label = "ChromeOS";
@@ -853,14 +858,14 @@
   function cameraNoDeviceTips(p) {
     const tips = [];
     if (p.inApp) {
-      tips.push("This page is inside another app's browser, which often has no camera access. Copy the URL and open it in Safari or Chrome.");
+      tips.push("This page is running inside another app's built-in browser. Those often have no camera access. Copy this page's address and open it in Safari or Google Chrome directly.");
     }
     if (p.isIOS) {
       tips.push("iPhone/iPad: Settings > Safari > Camera > Ask (or Allow), then reload. On iOS only Safari/WebKit browsers can use the camera.");
     } else if (p.isMac) {
-      tips.push("macOS: System Settings > Privacy & Security > Camera - turn ON the exact browser you are using (" + p.browser + ").");
+      tips.push("macOS: System Settings > Privacy & Security > Camera - turn ON the exact browser you are using (" + p.browser + "). Each browser (Safari, Chrome, Brave, Arc, Edge) has its own switch.");
       tips.push("If it is already ON: press Command+Q to fully quit " + p.browser + ", reopen it, and revisit this page. A browser that was already running keeps the old permission.");
-      tips.push("Also check the browser's own camera setting (Chrome: chrome://settings/content/camera) and test in Safari. If Safari sees the camera, it is Chrome-specific.");
+      tips.push("If your camera works on the register page in a different browser, copy this page's address and open it in that same browser.");
       tips.push("The padlock/site permission is separate: macOS must allow the browser itself before any site can see a camera.");
     } else if (p.isWindows) {
       tips.push("Windows: Settings > Privacy & security > Camera - turn on 'Camera access', 'Let apps access your camera', and 'Let desktop apps access your camera'.");
@@ -956,6 +961,12 @@
       sel.value = prev;
     } else {
       sel.value = "";
+      // Drop a saved device id that no longer exists, so the next start does
+      // not waste a getUserMedia attempt on an exact-but-missing device.
+      if (inputs.length && cameraDeviceId) {
+        cameraDeviceId = "";
+        try { localStorage.removeItem("attendance.cameraId"); } catch (e) { /* ignore */ }
+      }
     }
   }
 
@@ -1028,13 +1039,16 @@
       const notes = [];
       notes.push("Page: " + location.origin + (info.secure ? " (secure)." : " (NOT secure)."));
       notes.push("Platform: " + p.label + " / " + p.browser + ".");
+      notes.push("User agent: " + (navigator.userAgent || "unknown"));
       notes.push(info.secure
         ? "Secure context: yes (HTTPS or localhost)."
         : "Secure context: NO - camera needs HTTPS or http://localhost.");
       notes.push("Cameras visible to this browser: " + info.inputs.length + ".");
       notes.push("Audio inputs visible: " + info.audio.length + ".");
+      notes.push("Camera error: " + (name || "none") + (msg ? " - " + msg : "") + ".");
       if (info.permission !== "unknown") notes.push("Browser camera permission: " + info.permission + ".");
       if (!info.labels && info.inputs.length > 0) notes.push("Camera names stay hidden until you grant permission.");
+      notes.push("Address to open in another browser: " + location.href);
 
       if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
         notes.push("Allow camera access in the browser's site settings (padlock icon in the address bar), then click Retry.");
@@ -1042,7 +1056,11 @@
         renderCameraError("Camera permission is blocked.", notes);
       } else if (info.inputs.length === 0 || name === "NotFoundError" || /Requested device not found/i.test(msg)) {
         if (info.inputs.length === 0) {
-          notes.push("The operating system is exposing no camera to this browser. Granting the website permission is not enough - the browser itself needs camera permission.");
+          if (info.audio.length > 0) {
+            notes.push("This browser can use a microphone but sees no camera at all. That is the signature of an app-embedded browser or a browser the operating system has not allowed to use the camera - not an AtClam problem.");
+          } else {
+            notes.push("The operating system is exposing no camera to this browser. Granting the website permission is not enough - the browser itself needs camera permission.");
+          }
           cameraNoDeviceTips(p).forEach(function (t) { notes.push(t); });
         } else {
           notes.push("A camera exists but could not be opened. Close FaceTime, Zoom, Teams, OBS or any app using it, then click Retry.");
