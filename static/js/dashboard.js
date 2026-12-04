@@ -804,6 +804,60 @@
     return info;
   }
 
+  function cameraPlatform() {
+    const ua = navigator.userAgent || "";
+    const nav = navigator.userAgentData && navigator.userAgentData.platform;
+    const plat = nav || navigator.platform || "";
+    const isIPad = /iPad/.test(ua) || (navigator.maxTouchPoints > 1 && /Mac/.test(plat));
+    const p = {
+      isIOS: /iPhone|iPad|iPod/.test(ua) || isIPad,
+      isAndroid: /Android/.test(ua),
+      isMac: /Mac/.test(plat) && !isIPad,
+      isWindows: /Win/.test(plat),
+      isLinux: /Linux/.test(plat) && !/Android/.test(ua),
+      inApp: /FBAN|FBAV|Instagram|Line\/|Twitter|Snapchat|Pinterest|MicroMessenger|; wv\)/i.test(ua),
+      browser: "browser",
+      label: "this device"
+    };
+    if (/Edg\//.test(ua)) p.browser = "Edge";
+    else if (/OPR\//.test(ua)) p.browser = "Opera";
+    else if (/Firefox|FxiOS/.test(ua)) p.browser = "Firefox";
+    else if (/CriOS/.test(ua)) p.browser = "Chrome (iOS)";
+    else if (/Chrome|Chromium/.test(ua)) p.browser = "Chrome";
+    else if (/Safari/.test(ua)) p.browser = "Safari";
+    if (p.inApp) p.browser = "an in-app browser";
+    if (p.isIOS) p.label = isIPad ? "iPadOS" : "iOS";
+    else if (p.isAndroid) p.label = "Android";
+    else if (p.isMac) p.label = "macOS";
+    else if (p.isWindows) p.label = "Windows";
+    else if (p.isLinux) p.label = "Linux";
+    return p;
+  }
+
+  function cameraNoDeviceTips(p) {
+    const tips = [];
+    if (p.inApp) {
+      tips.push("This page is inside another app's browser, which often has no camera access. Copy the URL and open it in Safari or Chrome.");
+    }
+    if (p.isIOS) {
+      tips.push("iPhone/iPad: Settings > Safari > Camera > Ask (or Allow), then reload. On iOS only Safari/WebKit browsers can use the camera.");
+    } else if (p.isMac) {
+      tips.push("macOS: System Settings > Privacy & Security > Camera - turn ON the exact browser you are using (" + p.browser + ").");
+      tips.push("Then press Command+Q to fully quit that browser and reopen it. Changing the toggle does not affect an already-running browser.");
+      tips.push("The padlock/site permission is separate: macOS must allow the browser itself before any site can see a camera.");
+    } else if (p.isWindows) {
+      tips.push("Windows: Settings > Privacy & security > Camera - turn on 'Camera access', 'Let apps access your camera', and 'Let desktop apps access your camera'.");
+      tips.push("Then in the browser open the padlock/site settings, set Camera to Allow, and restart the browser.");
+    } else if (p.isAndroid) {
+      tips.push("Android: Settings > Apps > the browser you are using > Permissions > Camera > Allow, then reload.");
+    } else {
+      tips.push("Check the operating system's camera/privacy settings for " + p.browser + ", then restart the browser.");
+    }
+    tips.push("A remote desktop, virtual machine, or device without a camera cannot show one.");
+    tips.push("If another app is using the camera, close it (on macOS watch the menu-bar camera indicator).");
+    return tips;
+  }
+
   function renderCameraError(title, notes) {
     const errBox = document.getElementById("cameraError");
     const errText = document.getElementById("cameraErrorText");
@@ -915,8 +969,10 @@
       const msg = lastErr ? (lastErr.message || String(lastErr)) : "Unknown error";
       const name = lastErr && lastErr.name ? lastErr.name : "";
       const info = await cameraSnapshot();
+      const p = cameraPlatform();
       const notes = [];
       notes.push("Page: " + location.origin + (info.secure ? " (secure)." : " (NOT secure)."));
+      notes.push("Platform: " + p.label + " / " + p.browser + ".");
       notes.push(info.secure
         ? "Secure context: yes (HTTPS or localhost)."
         : "Secure context: NO - camera needs HTTPS or http://localhost.");
@@ -924,18 +980,18 @@
       if (info.permission !== "unknown") notes.push("Browser camera permission: " + info.permission + ".");
       if (!info.labels && info.inputs.length > 0) notes.push("Camera names stay hidden until you grant permission.");
 
-      if (name === "NotFoundError" || /Requested device not found/i.test(msg)) {
+      if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
+        notes.push("Allow camera access in the browser's site settings (padlock icon in the address bar), then click Retry.");
+        cameraNoDeviceTips(p).forEach(function (t) { notes.push(t); });
+        renderCameraError("Camera permission is blocked.", notes);
+      } else if (info.inputs.length === 0 || name === "NotFoundError" || /Requested device not found/i.test(msg)) {
         if (info.inputs.length === 0) {
-          notes.push("The browser sees no video input. On macOS open System Settings > Privacy & Security > Camera, enable this browser, then fully quit and reopen it.");
+          notes.push("The operating system is exposing no camera to this browser. Granting the website permission is not enough - the browser itself needs camera permission.");
+          cameraNoDeviceTips(p).forEach(function (t) { notes.push(t); });
         } else {
           notes.push("A camera exists but could not be opened. Close FaceTime, Zoom, Teams, OBS or any app using it, then click Retry.");
         }
-        notes.push("On a phone, open the site over HTTPS; http:// on an IP address blocks the camera.");
-        renderCameraError("No camera could be opened.", notes);
-      } else if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
-        notes.push("Allow camera access in the browser's site settings (padlock icon in the address bar), then click Retry.");
-        notes.push("macOS: System Settings > Privacy & Security > Camera - enable this browser and reopen it.");
-        renderCameraError("Camera permission is blocked.", notes);
+        renderCameraError("No camera is visible to this browser.", notes);
       } else if (name === "NotReadableError" || name === "TrackStartError") {
         notes.push("Another application is probably using the camera. Close it, then click Retry.");
         renderCameraError("The camera is busy or unreadable.", notes);
