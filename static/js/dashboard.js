@@ -777,53 +777,176 @@
   }
 
   let cameraStream = null;
-  
+  let cameraStarting = false;
+  let cameraDeviceId = "";
+  try { cameraDeviceId = localStorage.getItem("attendance.cameraId") || ""; } catch (e) { cameraDeviceId = ""; }
+
   let meshLayout = null;
   let lastFaceLandmarks = [];
   let smoothedLandmarks = [];
 
-  async function startClientCamera() {
-    const video = document.getElementById("instructorCamera");
-    if (!video || cameraStream) return;
+  // ---- camera lifecycle: pick a device, explain failures, retry without reload ----
+  async function cameraSnapshot() {
+    const info = { secure: !!window.isSecureContext, inputs: [], permission: "unknown", labels: false };
+    try {
+      if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        info.inputs = devices.filter(function (d) { return d.kind === "videoinput"; });
+        info.labels = info.inputs.some(function (d) { return !!d.label; });
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      if (navigator.permissions && navigator.permissions.query) {
+        const st = await navigator.permissions.query({ name: "camera" });
+        info.permission = st.state;
+      }
+    } catch (e) { /* Safari/Firefox may not support a camera permission query */ }
+    return info;
+  }
+
+  function renderCameraError(title, notes) {
     const errBox = document.getElementById("cameraError");
     const errText = document.getElementById("cameraErrorText");
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      if (errText) errText.textContent = "Camera access is not supported in this browser/context. Use HTTPS or localhost.";
-      if (errBox) errBox.hidden = false;
+    const diag = document.getElementById("cameraDiag");
+    if (errText) errText.textContent = title;
+    if (diag) diag.innerHTML = (notes || []).map(function (n) { return "<li>" + esc(n) + "</li>"; }).join("");
+    if (errBox) errBox.hidden = false;
+  }
+
+  function clearCameraError() {
+    const errBox = document.getElementById("cameraError");
+    const diag = document.getElementById("cameraDiag");
+    if (errBox) errBox.hidden = true;
+    if (diag) diag.innerHTML = "";
+  }
+
+  async function refreshCameraDevices() {
+    const sel = document.getElementById("cameraDeviceSelect");
+    if (!sel) return;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) {
+      sel.innerHTML = '<option value="">Camera unavailable</option>';
       return;
     }
-    const constraintsList = [
-      { video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
-      { video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
-      { video: { width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false },
-      { video: true, audio: false }
-    ];
-    let lastErr = null;
-    for (const constraints of constraintsList) {
-      try {
-        cameraStream = await navigator.mediaDevices.getUserMedia(constraints);
-        video.srcObject = cameraStream;
-        await video.play().catch(function () {});
-        if (errBox) errBox.hidden = true;
-        return;
-      } catch (e) {
-        lastErr = e;
-        const name = e && e.name ? e.name : "";
-        if (name !== "OverconstrainedError" && name !== "NotFoundError") break;
-      }
-    }
-    const msg = lastErr ? (lastErr.message || String(lastErr)) : "Unknown error";
-    const name = lastErr && lastErr.name ? lastErr.name : "";
-    let friendly = "Could not access camera: " + msg;
-    if (name === "NotFoundError" || /Requested device not found/i.test(msg)) {
-      friendly = "No camera detected (" + (name || "error") + "). Check OS camera privacy for your browser, close other apps using the camera, then reload. On mobile, open over HTTPS.";
-    } else if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
-      friendly = "Camera permission blocked (" + (name || "error") + "). Allow camera access. On mobile, camera requires HTTPS (or localhost).";
+    let inputs = [];
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      inputs = devices.filter(function (d) { return d.kind === "videoinput"; });
+    } catch (e) { return; }
+    const prev = cameraDeviceId || sel.value || "";
+    sel.innerHTML = "";
+    const def = document.createElement("option");
+    def.value = ""; def.textContent = inputs.length ? "Default camera" : "No camera detected";
+    sel.appendChild(def);
+    inputs.forEach(function (d, i) {
+      const opt = document.createElement("option");
+      opt.value = d.deviceId;
+      opt.textContent = d.label || ("Camera " + (i + 1));
+      sel.appendChild(opt);
+    });
+    if (inputs.length && prev && inputs.some(function (d) { return d.deviceId === prev; })) {
+      sel.value = prev;
     } else {
-      friendly = "Could not access camera (" + (name || "error") + "): " + msg;
+      sel.value = "";
     }
-    if (errText) errText.textContent = friendly;
-    if (errBox) errBox.hidden = false;
+  }
+
+  async function startClientCamera(force) {
+    const video = document.getElementById("instructorCamera");
+    if (!video) return;
+    if (cameraStarting) return;
+    if (cameraStream && !force) return;
+    if (force) stopClientCamera();
+    const liveDot = document.getElementById("liveDot");
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      renderCameraError(
+        "This browser/context cannot access the camera.",
+        [
+          "Camera access requires a secure context: HTTPS, or http://localhost.",
+          "Opening the app over http:// on a LAN IP is blocked by mobile and most desktop browsers.",
+          "Try Chrome, Edge, or Safari on the machine that has the camera."
+        ]
+      );
+      if (liveDot) liveDot.classList.add("off");
+      await refreshCameraDevices();
+      return;
+    }
+
+    cameraStarting = true;
+    try {
+      const size = { width: { ideal: 1280 }, height: { ideal: 720 } };
+      const constraintsList = [];
+      if (cameraDeviceId) {
+        constraintsList.push({ video: Object.assign({ deviceId: { exact: cameraDeviceId } }, size), audio: false });
+      }
+      constraintsList.push(
+        { video: Object.assign({ facingMode: "user" }, size), audio: false },
+        { video: Object.assign({ facingMode: { ideal: "environment" } }, size), audio: false },
+        { video: Object.assign({}, size), audio: false },
+        { video: true, audio: false }
+      );
+
+      let lastErr = null;
+      for (const constraints of constraintsList) {
+        try {
+          cameraStream = await navigator.mediaDevices.getUserMedia(constraints);
+          video.srcObject = cameraStream;
+          await video.play().catch(function () {});
+          clearCameraError();
+          if (liveDot) liveDot.classList.remove("off");
+          const track = cameraStream.getVideoTracks()[0];
+          const settings = track && track.getSettings ? track.getSettings() : null;
+          if (settings && settings.deviceId) {
+            cameraDeviceId = settings.deviceId;
+            try { localStorage.setItem("attendance.cameraId", cameraDeviceId); } catch (e) { /* ignore */ }
+          }
+          await refreshCameraDevices();
+          // Restart detection if a session is running (e.g. after Retry or a device switch).
+          if (attendanceActive()) startRenderLoop();
+          return;
+        } catch (e) {
+          lastErr = e;
+          const name = e && e.name ? e.name : "";
+          // Looser constraints may still succeed; permission/security failures are terminal.
+          if (name !== "OverconstrainedError" && name !== "NotFoundError" && name !== "NotReadableError") break;
+        }
+      }
+
+      const msg = lastErr ? (lastErr.message || String(lastErr)) : "Unknown error";
+      const name = lastErr && lastErr.name ? lastErr.name : "";
+      const info = await cameraSnapshot();
+      const notes = [];
+      notes.push("Page: " + location.origin + (info.secure ? " (secure)." : " (NOT secure)."));
+      notes.push(info.secure
+        ? "Secure context: yes (HTTPS or localhost)."
+        : "Secure context: NO - camera needs HTTPS or http://localhost.");
+      notes.push("Cameras visible to this browser: " + info.inputs.length + ".");
+      if (info.permission !== "unknown") notes.push("Browser camera permission: " + info.permission + ".");
+      if (!info.labels && info.inputs.length > 0) notes.push("Camera names stay hidden until you grant permission.");
+
+      if (name === "NotFoundError" || /Requested device not found/i.test(msg)) {
+        if (info.inputs.length === 0) {
+          notes.push("The browser sees no video input. On macOS open System Settings > Privacy & Security > Camera, enable this browser, then fully quit and reopen it.");
+        } else {
+          notes.push("A camera exists but could not be opened. Close FaceTime, Zoom, Teams, OBS or any app using it, then click Retry.");
+        }
+        notes.push("On a phone, open the site over HTTPS; http:// on an IP address blocks the camera.");
+        renderCameraError("No camera could be opened.", notes);
+      } else if (name === "NotAllowedError" || name === "PermissionDeniedError" || name === "SecurityError") {
+        notes.push("Allow camera access in the browser's site settings (padlock icon in the address bar), then click Retry.");
+        notes.push("macOS: System Settings > Privacy & Security > Camera - enable this browser and reopen it.");
+        renderCameraError("Camera permission is blocked.", notes);
+      } else if (name === "NotReadableError" || name === "TrackStartError") {
+        notes.push("Another application is probably using the camera. Close it, then click Retry.");
+        renderCameraError("The camera is busy or unreadable.", notes);
+      } else {
+        renderCameraError("Could not access the camera (" + (name || "error") + "): " + msg, notes);
+      }
+      if (liveDot) liveDot.classList.add("off");
+      await refreshCameraDevices();
+    } finally {
+      cameraStarting = false;
+    }
   }
 
   function stopClientCamera() {
@@ -835,8 +958,10 @@
     }
     const video = document.getElementById("instructorCamera");
     const overlay = document.getElementById("attendanceOverlay");
+    const liveDot = document.getElementById("liveDot");
     if (video) video.srcObject = null;
     if (overlay) { overlay.style.display = "none"; overlay.src = ""; }
+    if (liveDot) liveDot.classList.add("off");
   }
 
   // ---- Client-side MediaPipe FaceMesh (in-browser, no per-frame server round trip) ----
@@ -848,6 +973,42 @@
   const MP_WASM = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@" + MP_VER + "/wasm";
   const MP_MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
   const SMOOTH = 0.7; // local exponential moving average; ~0.5-0.7 smooth + snappy
+
+  // ---- Client-side blink detection (runs at camera FPS via FaceLandmarker) ----
+  // Eye landmark sets match the backend (app.py RIGHT_EYE / LEFT_EYE).
+  const CLIENT_RIGHT_EYE = [33, 160, 158, 133, 153, 144];
+  const CLIENT_LEFT_EYE = [362, 385, 387, 263, 373, 380];
+  const clientBlinkTracks = {}; // per face-index blink state
+  let pendingBlinkAt = 0;       // timestamp (performance.now) of the last detected blink
+
+  function _dist(pts, a, b) {
+    const dx = pts[a].x - pts[b].x, dy = pts[a].y - pts[b].y;
+    return Math.sqrt(dx * dx + dy * dy);
+  }
+  function _eyeOpenness(pts, idx) {
+    const horizontal = _dist(pts, idx[0], idx[3]);
+    if (horizontal < 1e-6) return 0;
+    return (_dist(pts, idx[1], idx[5]) + _dist(pts, idx[2], idx[4])) / (2 * horizontal);
+  }
+  function _faceOpenness(pts) {
+    return (_eyeOpenness(pts, CLIENT_RIGHT_EYE) + _eyeOpenness(pts, CLIENT_LEFT_EYE)) / 2;
+  }
+  function updateClientBlink(idx, value) {
+    let t = clientBlinkTracks[idx];
+    if (!t) { t = clientBlinkTracks[idx] = { hist: [], closed: false }; }
+    t.hist.push(value);
+    if (t.hist.length > 90) t.hist.shift();
+    if (t.hist.length < 5) return;
+    const sorted = t.hist.slice().sort(function (a, b) { return a - b; });
+    const baseline = sorted[Math.floor((sorted.length - 1) * 0.9)];
+    if (baseline < 0.15) return;
+    if (value < baseline * 0.72) {
+      t.closed = true;
+    } else if (t.closed && value > baseline * 0.85) {
+      t.closed = false;
+      pendingBlinkAt = performance.now(); // open after close => a completed blink
+    }
+  }
 
   async function ensureLandmarker() {
     if (faceLandmarker) return faceLandmarker;
@@ -892,7 +1053,7 @@
         for (let i = 0; i < lm.length; i++) smoothed[i] = prev[i] + (lm[i] - prev[i]) * SMOOTH;
       }
       smoothedLandmarks[idx] = smoothed.slice();
-      out.push({ landmarks: smoothed, box: [minX, minY, maxX, maxY], state: "checking", name: "", label: "" });
+      out.push({ landmarks: smoothed, raw: pts, idx: idx, box: [minX, minY, maxX, maxY], state: "checking", name: "", label: "" });
     }
     smoothedLandmarks.length = out.length;
     return out;
@@ -907,11 +1068,18 @@
     const fw = video.videoWidth || 640;
     const fh = video.videoHeight || 480;
     const now = performance.now();
-    if (video.currentTime !== lastVideoTime) {
+    const newFrame = video.currentTime !== lastVideoTime;
+    if (newFrame) {
       lastVideoTime = video.currentTime;
       try { lastResult = faceLandmarker.detectForVideo(video, now); } catch (e) { /* skip frame */ }
     }
     const faces = facesFromResult(lastResult, fw, fh);
+    // Run blink detection only on freshly detected frames (true camera FPS).
+    if (newFrame) {
+      for (let fi = 0; fi < faces.length; fi++) {
+        if (faces[fi].raw) updateClientBlink(faces[fi].idx, _faceOpenness(faces[fi].raw));
+      }
+    }
     if (overlay && overlay.getContext) {
       const ow = overlay.clientWidth || fw;
       const oh = overlay.clientHeight || fh;
@@ -949,7 +1117,7 @@
         const rec = lastRecog[0]; const st = (rec && rec.state) || "checking";
         const col = st === "present" ? "rgb(0,200,0)" : (st === "unknown" ? "rgb(255,0,0)" : "rgb(255,200,0)");
         octx.strokeStyle = col; octx.lineWidth = 2; octx.strokeRect(x, y, bw, bh);
-        const label = st === "unknown" ? "Unknown" : (st === "present" ? ((rec && rec.name) || "Present") : (st === "blink" ? "Blink" : "Checking..."));
+        const label = st === "unknown" ? "Unknown" : (st === "present" ? ((rec && rec.name) || "Present") : (st === "blink" ? "Blink to verify you're a person" : "Checking..."));
         octx.font = "14px sans-serif"; const tw = octx.measureText(label).width; const ly = Math.max(18, y - 8);
         octx.fillStyle = col; octx.fillRect(x, ly - 14, tw + 8, 18); octx.fillStyle = "#fff"; octx.fillText(label, x + 4, ly);
       });
@@ -967,7 +1135,138 @@
 
   // ---- async SFace recognition + attendance, decoupled from smooth rendering ----
   let recogTimer = null; let lastRecog = []; let recogBusy = false;
+  let blinkPromptActive = false;
+  let blinkPromptTimer = null;
+  let recogFrameCount = 0;
+  
   function attendanceActive() { const el = document.getElementById("attendanceStatus"); return !!(el && el.classList.contains("success-banner")); }
+  
+  function showBlinkPrompt(faceBox) {
+    const cameraFrame = document.querySelector(".camera-frame");
+    const overlay = document.getElementById("attendanceOverlay");
+    if (!cameraFrame || !overlay || !faceBox) return;
+    
+    // Reuse the existing prompt so it doesn't flicker when frames arrive quickly.
+    let prompt = document.getElementById("blinkPrompt");
+    if (!prompt) {
+      prompt = document.createElement("div");
+      prompt.id = "blinkPrompt";
+      prompt.className = "blink-prompt";
+      prompt.innerHTML = `
+        <div class="blink-prompt-content">
+          <svg class="blink-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+          <span class="blink-text">Blink to verify</span>
+          <div class="blink-pulse"></div>
+        </div>
+      `;
+      cameraFrame.appendChild(prompt);
+    }
+    
+    // Position near the face box (overlay has same dimensions as cameraFrame)
+    const ow = overlay.clientWidth;
+    const oh = overlay.clientHeight;
+    const x = faceBox[0] * ow;
+    const y = faceBox[1] * oh;
+    const bw = (faceBox[2] - faceBox[0]) * ow;
+    
+    prompt.style.left = `${x + bw/2}px`;
+    prompt.style.top = `${Math.max(8, y - 60)}px`;
+    
+    blinkPromptActive = true;
+    
+    // Auto-hide soon after the blink prompt stops being refreshed
+    if (blinkPromptTimer) clearTimeout(blinkPromptTimer);
+    blinkPromptTimer = setTimeout(function () {
+      const p = document.getElementById("blinkPrompt");
+      if (p) p.remove();
+      blinkPromptActive = false;
+      blinkPromptTimer = null;
+    }, 1500);
+  }
+  
+  function hideBlinkPrompt() {
+    const prompt = document.getElementById("blinkPrompt");
+    if (prompt) prompt.remove();
+    blinkPromptActive = false;
+    if (blinkPromptTimer) { clearTimeout(blinkPromptTimer); blinkPromptTimer = null; }
+  }
+  
+  function showMarkedIndicator(name, status) {
+    const cameraFrame = document.querySelector(".camera-frame");
+    if (!cameraFrame) return;
+    
+    const indicator = document.createElement("div");
+    indicator.className = "marked-indicator";
+    const statusColor = status === "late" ? "#eab308" : (status === "excused" ? "#3b82f6" : "#22c55e");
+    const statusText = status === "late" ? "Late" : (status === "excused" ? "Excused" : "Present");
+    indicator.innerHTML = `
+      <div class="marked-indicator-content" style="border-color: ${statusColor};">
+        <svg class="marked-check" viewBox="0 0 24 24" fill="none" stroke="${statusColor}" stroke-width="3" style="width:28px;height:28px">
+          <path d="M20 6L9 17l-5-5"/>
+        </svg>
+        <div class="marked-text">
+          <span class="marked-name">${esc(name)}</span>
+          <span class="marked-status" style="color: ${statusColor};">${statusText}</span>
+        </div>
+      </div>
+    `;
+    
+    cameraFrame.appendChild(indicator);
+    
+    // Animate in
+    requestAnimationFrame(function() {
+      indicator.classList.add("show");
+    });
+    
+    // Remove after 2.5 seconds
+    setTimeout(function() {
+      indicator.classList.remove("show");
+      setTimeout(function() { indicator.remove(); }, 300);
+    }, 2500);
+  }
+  
+  let lastRosterSig = "";
+  function updateAttendanceTable(roster) {
+    const body = document.getElementById("attendanceTableBody");
+    if (!body) return;
+    // Skip the DOM rebuild if nothing actually changed (fast blink-mode frames).
+    const sig = roster.map(function (r) { return r.id + ":" + r.status + ":" + (r.time || ""); }).join("|");
+    if (sig === lastRosterSig) return;
+    lastRosterSig = sig;
+    if (roster.length === 0) {
+      body.innerHTML = '<tr><td colspan="4" class="empty-cell">No students found.</td></tr>';
+      return;
+    }
+    body.innerHTML = roster.map(function (row) {
+      const name = row.full_name || row.name || row.username || "Student";
+      let status;
+      const present = (typeof row.present === "boolean") ? row.present : (row.status && row.status !== "absent");
+      const timeIn = esc(row.time_in || row.time || "");
+      if (!present) {
+        status = '<span class="pill pill-danger">Absent</span>';
+      } else if (row.status === "late") {
+        status = '<span class="pill pill-warning">Late</span> <span class="small muted">' + timeIn + "</span>";
+      } else if (row.status === "excused") {
+        status = '<span class="pill pill-gold">Excused</span>';
+      } else {
+        status = '<span class="pill pill-ok">Present</span> <span class="small muted">' + timeIn + "</span>";
+      }
+      return "<tr>" +
+        '<td><div class="identity">' + avatar(name) + '<div class="identity-text"><div class="identity-name">' + esc(name) + '</div><div class="identity-sub">' + esc(row.gmail || row.username || "") + "</div></div></div></td>" +
+        "<td>" + esc(row.username || "") + "</td>" +
+        "<td>" + (row.section ? '<span class="pill">' + esc(row.section) + "</span>" : '<span class="hint">&mdash;</span>') + "</td>" +
+        "<td>" + status + "</td>" +
+        "</tr>";
+    }).join("");
+  }
+  
+  const RECOG_NORMAL_MS = 400;   // steady-state recognition cadence
+  const RECOG_BLINK_MS = 110;    // fast cadence while waiting for a blink (blinks last ~100-150ms)
+  let blinkModeActive = false;
+
   async function sendRecognitionFrame() {
     if (recogBusy || !attendanceActive()) return;
     const video = document.getElementById("instructorCamera"); const canvas = document.getElementById("attendanceCapture");
@@ -978,17 +1277,71 @@
       const w = Math.round(srcW * sc), h = Math.round(srcH * sc); canvas.width = w; canvas.height = h;
       canvas.getContext("2d").drawImage(video, 0, 0, w, h);
       const image = canvas.toDataURL("image/jpeg", 0.6);
-      const res = await App.api("/api/recognize", { method: "POST", body: { image: image } });
+      // Pass a blink seen by the high-FPS in-browser landmarks (within the last 3s).
+      const blink = pendingBlinkAt > 0 && (performance.now() - pendingBlinkAt) < 3000;
+      const res = await App.api("/api/recognize", { method: "POST", body: { image: image, blink: blink } });
       if (!attendanceActive()) { stopRecognitionLoop(); }
       if (res.ok && res.data) {
         lastRecog = res.data.faces || [];
-        if (res.data.announcements && res.data.announcements.length) window.dispatchEvent(new CustomEvent("attendance:refresh"));
+        recogFrameCount++;
+
+        // IMMEDIATELY update attendance table from roster in response (fixes UI not updating)
+        if (res.data.roster && Array.isArray(res.data.roster)) {
+          updateAttendanceTable(res.data.roster);
+        }
+
+        // Is anyone waiting on a blink? If so, capture faster to catch the short blink.
+        const blinkFace = lastRecog.find(function (f) { return f.need_blink; });
+        blinkModeActive = !!blinkFace;
+
+        if (blinkFace && blinkFace.box) {
+          showBlinkPrompt(blinkFace.box);
+        } else {
+          hideBlinkPrompt();
+        }
+
+        // Show toast + on-camera confirmation for newly marked students
+        if (res.data.announcements && res.data.announcements.length) {
+          res.data.announcements.forEach(function (a) {
+            App.toast((a.first_name || a.name) + " marked " + (a.status || "present"), "success");
+            showMarkedIndicator(a.name || a.first_name, a.status);
+          });
+          // Blink credit is consumed once it has marked someone.
+          pendingBlinkAt = 0;
+        }
+        // Periodically refresh from server as backup
+        else if (recogFrameCount % 15 === 0) {
+          loadAttendance();
+        }
       }
     } catch (e) { /* recognition best-effort; landmarks keep rendering */ }
     finally { recogBusy = false; }
   }
-  function startRecognitionLoop() { if (recogTimer) return; recogTimer = setInterval(sendRecognitionFrame, 400); sendRecognitionFrame(); }
-  function stopRecognitionLoop() { if (recogTimer) { clearInterval(recogTimer); recogTimer = null; } }
+
+  let recogActive = false;
+  function recognitionTick() {
+    recogTimer = null;
+    if (!recogActive || !attendanceActive()) { recogActive = false; return; }
+    sendRecognitionFrame().finally(function () {
+      // If the loop was stopped while this frame was in flight, do not reschedule.
+      if (!recogActive || !attendanceActive()) return;
+      // Adaptive: poll fast while a blink is pending so we don't miss it.
+      recogTimer = setTimeout(recognitionTick, blinkModeActive ? RECOG_BLINK_MS : RECOG_NORMAL_MS);
+    });
+  }
+  function startRecognitionLoop() {
+    if (recogActive) return;
+    recogActive = true; recogFrameCount = 0; blinkModeActive = false;
+    pendingBlinkAt = 0;
+    for (const k in clientBlinkTracks) { delete clientBlinkTracks[k]; }
+    recognitionTick();
+  }
+  function stopRecognitionLoop() {
+    recogActive = false;
+    if (recogTimer) { clearTimeout(recogTimer); recogTimer = null; }
+    blinkModeActive = false;
+    hideBlinkPrompt();
+  }
 
   function syncCameraLoop() {
     const statusEl = document.getElementById("attendanceStatus");
@@ -1011,6 +1364,20 @@
     if (clear) clear.addEventListener("click", clearAttendance);
     const sel = document.getElementById("attendanceClassSelect");
     if (sel) sel.addEventListener("change", function () { loadAttendance(); });
+    const retryCam = document.getElementById("retryCameraBtn");
+    if (retryCam) retryCam.addEventListener("click", function () { startClientCamera(true); });
+    const camSel = document.getElementById("cameraDeviceSelect");
+    if (camSel) camSel.addEventListener("change", function () {
+      cameraDeviceId = camSel.value || "";
+      try { localStorage.setItem("attendance.cameraId", cameraDeviceId); } catch (e) { /* ignore */ }
+      startClientCamera(true);
+    });
+    if (navigator.mediaDevices) {
+      refreshCameraDevices();
+      if (navigator.mediaDevices.addEventListener) {
+        navigator.mediaDevices.addEventListener("devicechange", refreshCameraDevices);
+      }
+    }
     document.querySelectorAll('[data-page-target="camera"]').forEach(function (btn) {
       btn.addEventListener("click", function () { startClientCamera(); });
     });

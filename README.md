@@ -55,6 +55,21 @@ curl http://127.0.0.1:8000/health
 
 Expected fields include `model_ready`.
 
+## Deploy to Render
+
+`render.yaml` is a Render Blueprint that deploys this app (API + web dashboard + camera UI) as one web service named `atclam` — matching `https://atclam.onrender.com`, which the Flutter build targets.
+
+1. In Render, create a **Blueprint** from this repo (or point an existing `atclam` service at it).
+2. Set the secret env vars:
+   - `DATABASE_URL` — full Supabase/Render Postgres URL (preferred), **or** `DB_PASSWORD` plus the `DB_*` values already in the blueprint.
+3. Deploy. The blueprint:
+   - pins Python `3.11.9`,
+   - installs the **headless OpenCV** build so MediaPipe works on Render's Linux image (no `libGL`),
+   - runs `uvicorn` with proxy headers behind Render's HTTPS edge,
+   - health-checks `/health`.
+
+Render serves the site over **HTTPS**, so the browser camera (`getUserMedia`) is allowed. Free services sleep when idle; the first request after a sleep may take ~30s to wake.
+
 ## Face landmarks + async SFace
 
 - **MediaPipe FaceMesh** provides 478-point landmarks (+ OpenCV); web runs **client-side**; `POST /api/landmarks/frame` no-DB stream; `GET /api/landmarks/mesh-layout`.

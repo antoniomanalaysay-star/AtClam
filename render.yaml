@@ -1,19 +1,32 @@
-# Render Blueprint — deploys the AtClam FastAPI backend as a stateless web
-# service. The database is the existing Supabase Postgres instance, so no
-# Render database is created here.
+# Render Blueprint — deploys the AtClam FastAPI app (API + web dashboard +
+# instructor camera UI) as a stateless web service. The database is the external
+# Supabase Postgres instance; no Render database is created here.
+#
+# The service name must match https://atclam.onrender.com, which both the web
+# app and the Flutter build (--dart-define=API_BASE_URL) target.
 services:
   - type: web
-    name: atclam-api
+    name: atclam
     runtime: python
     plan: free
     region: singapore
     branch: main
-    buildCommand: pip install -r requirements.txt
-    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
+    autoDeploy: true
+    buildCommand: |
+      pip install --upgrade pip
+      pip install -r requirements.txt
+      # MediaPipe pulls the GUI build of OpenCV, which needs libGL/X11 and
+      # fails on Render's headless Linux image. Swap in the headless build
+      # (same cv2 API, including FaceRecognizerSF).
+      pip uninstall -y opencv-contrib-python opencv-python opencv-python-headless || true
+      pip install --no-cache-dir --force-reinstall --no-deps opencv-contrib-python-headless==4.10.0.84
+    startCommand: "uvicorn app:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips \"*\""
     healthCheckPath: /health
     envVars:
       - key: PYTHON_VERSION
         value: "3.11.9"
+      # Optional: instead of the DB_* values below, set DATABASE_URL in the
+      # Render dashboard to a full Supabase/Render Postgres connection string.
       - key: DB_HOST
         value: aws-0-ap-southeast-1.pooler.supabase.com
       - key: DB_PORT

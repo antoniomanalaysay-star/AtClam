@@ -160,7 +160,10 @@ class _ScanScreenState extends State<ScanScreen> {
     _busy = true;
     try {
       final bytes = await _liveCamera.captureBytes(maxWidth: 480);
-      final data = await ApiClient.instance.post('/landmarks/frame',
+      // /api/recognize runs SFace identity + blink liveness AND marks attendance,
+      // returning per-face state, landmarks, roster and announcements. (The old
+      // /landmarks/frame path is landmark-only and never changed attendance.)
+      final data = await ApiClient.instance.post('/recognize',
           body: {'image': ApiClient.encodeImage(bytes)});
       if (!mounted) return;
       final announcements = data['announcements'] as List? ?? [];
@@ -237,6 +240,13 @@ class _ScanScreenState extends State<ScanScreen> {
         'unknown' => AppColors.danger,
         _ => AppColors.muted,
       };
+
+  bool get _needsBlink => _faces.any((f) {
+        final face = f as Map<String, dynamic>;
+        return face['need_blink'] == true ||
+            face['state'] == 'blink' ||
+            '${face['state'] ?? ''}' == 'blink';
+      });
 
   @override
   Widget build(BuildContext context) {
@@ -424,6 +434,10 @@ class _ScanScreenState extends State<ScanScreen> {
                           );
                         }).toList(),
                       ),
+                    if (_needsBlink) ...[
+                      const SizedBox(height: 10),
+                      _BlinkHint(),
+                    ],
                   ],
                 ),
               ),
@@ -971,6 +985,34 @@ class _HoverRosterTileState extends State<_HoverRosterTile> {
             ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+/// Liveness prompt shown when a recognized person must complete a natural
+/// blink to verify they are a real person (not a photo/screen).
+class _BlinkHint extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.alpha(0xF5B301, 0.12),
+        borderRadius: BorderRadius.circular(AppStyle.radiusSmall),
+        border: Border.all(color: AppColors.warn, width: AppStyle.strokeWidth),
+      ),
+      child: const Row(
+        children: [
+          Icon(Icons.visibility_outlined, color: AppColors.warn, size: 18),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Verification: blink once naturally to confirm you are a real person.',
+              style: TextStyle(color: AppColors.warn, fontSize: 12, height: 1.3),
+            ),
+          ),
+        ],
       ),
     );
   }

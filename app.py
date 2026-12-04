@@ -68,7 +68,7 @@ REQUIRE_BLINK = os.getenv("REQUIRE_BLINK", "1").lower() in ("1", "true", "yes")
 BLINK_DROP = 0.72
 BLINK_HISTORY_FRAMES = 5
 LIVE_SECONDS = 14
-REQUIRE_FACE_MOTION = os.getenv("REQUIRE_FACE_MOTION", "1").lower() in ("1", "true", "yes")
+REQUIRE_FACE_MOTION = os.getenv("REQUIRE_FACE_MOTION", "0").lower() in ("1", "true", "yes")
 MOTION_FRAMES = 2
 MOTION_SECONDS = 2.5
 MIN_REL_MOTION = 0.002
@@ -97,16 +97,22 @@ HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "8000"))
 
 # DB
+# Hosts like Render/Supabase hand out a single connection URL. Prefer it when
+# present; otherwise fall back to the individual DB_* parts for local dev.
+DATABASE_URL = (os.getenv("DATABASE_URL") or os.getenv("DATABASE_PUBLIC_URL") or "").strip()
 DB_HOST = os.getenv("DB_HOST", "localhost")
 DB_PORT = int(os.getenv("DB_PORT", "5432"))
 DB_NAME = os.getenv("DB_NAME", "AtClam")
 DB_USER = os.getenv("DB_USER", "postgres")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "root")
-CONNINFO = {
-    "host": DB_HOST, "port": DB_PORT, "dbname": DB_NAME,
-    "user": DB_USER, "password": DB_PASSWORD,
-    "sslmode": os.getenv("DB_SSLMODE", "prefer"),
-}
+if DATABASE_URL:
+    CONNINFO = {"conninfo": DATABASE_URL}
+else:
+    CONNINFO = {
+        "host": DB_HOST, "port": DB_PORT, "dbname": DB_NAME,
+        "user": DB_USER, "password": DB_PASSWORD,
+        "sslmode": os.getenv("DB_SSLMODE", "prefer"),
+    }
 
 # Auth
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
@@ -930,7 +936,7 @@ def status():
     if a and a.get("class_id"):
         with get_connection() as con:
             rows = con.execute(
-                """SELECT u.student_id, u.full_name, u.section FROM enrollments e
+                """SELECT u.student_id, u.full_name, u.username, u.email, u.section FROM enrollments e
                    JOIN users u ON u.id=e.user_id
                    WHERE e.class_id=? AND u.student_id IS NOT NULL
                    ORDER BY u.full_name""",
@@ -940,7 +946,9 @@ def status():
             pid = r["student_id"]
             m = marked.get(pid)
             roster.append({
-                "id": pid, "name": r["full_name"], "section": r.get("section") or "",
+                "id": pid, "name": r["full_name"], "full_name": r["full_name"],
+                "username": r.get("username") or "", "gmail": r.get("email") or "",
+                "section": r.get("section") or "",
                 "status": m["status"] if m else "absent",
                 "time": m["time"] if m else "",
             })
@@ -1014,13 +1022,18 @@ class Scanner:
 
     def reset(self, owner_id):
         self._tracks.pop(owner_id, None)
+        self._tracks.pop("recog:" + str(owner_id), None)
 
     @property
     def ready(self) -> bool:
         return face_ready()
 
-    def recognize(self, owner_id, raw):
-        """Decoupled async SFace (off the smooth landmark render path). Recognize + mark attendance."""
+    def recognize(self, owner_id, raw, blink_hint=False):
+        """Decoupled async SFace (off the smooth landmark render path). Recognize + mark attendance.
+
+        `blink_hint` comes from the browser, which runs MediaPipe at full frame rate and can
+        reliably catch the short (~100ms) blink that a low-rate server frame would miss.
+        """
         if not attendance_active: raise ValueError("Start a class before scanning.")
         raw_frame = decode_image(raw)
         if raw_frame is None: raise ValueError("That frame isn't a readable image.")
@@ -1043,13 +1056,24 @@ class Scanner:
             track = tracks[key]; used.add(key)
             track.c, track.missed, track.n = centre, 0, track.n + 1
             track.update_motion(centre, size, now); track.blink.update(openness(pts), now)
+            # The browser's high-FPS landmarks caught a blink; credit the live face so a
+            # short blink can't be missed by the slower server sampling cadence.
+            if blink_hint:
+                track.blink.last_blink = now
+                track.blink.closed = False
 
             if face_ready() and people and track.n % RECOGNIZE_EVERY == 0:
                 track.votes.append(identify(embed(frame, pts)[0], people))
                 top, count = Counter(track.votes).most_common(1)[0]
                 track.who = None if count < VOTES_NEEDED else (top or "unknown")
 
-            live_ok = ((not REQUIRE_BLINK) or track.blink.is_live(now)) and track.has_motion(now)
+            blink_ok = track.blink.is_live(now)
+            motion_ok = track.has_motion(now)
+            # Liveness: a real person must complete a natural blink. Head motion is
+            # optional (REQUIRE_FACE_MOTION) and no longer blocks a still, blinking face.
+            live_ok = ((not REQUIRE_BLINK) or blink_ok) and ((not REQUIRE_FACE_MOTION) or motion_ok)
+            known = track.who is not None and track.who != "unknown" and (ids is None or track.who in ids)
+            need_blink = bool(known and REQUIRE_BLINK and not blink_ok)
             label, state = "Checking...", "checking"
             if track.who is None: pass
             elif track.who == "unknown" or (ids is not None and track.who not in ids): label, state = "Unknown", "unknown"
@@ -1058,17 +1082,29 @@ class Scanner:
                 status_marked = mark_present(track.who)
                 if status_marked is not None:
                     announced.append({"id": track.who, "name": name, "first_name": name.split()[0] if name.split() else name, "status": status_marked})
-            else: label, state = names.get(track.who, "?") + " · blink", "blink"
+            else:
+                label = names.get(track.who, "?")
+                label = label + (" · blink" if need_blink else " · verifying")
+                state = "blink" if need_blink else "checking"
 
             x0, y0 = pts.min(axis=0).astype(int); x1, y1 = pts.max(axis=0).astype(int)
             out_faces.append({"name": label, "state": state, "who": track.who,
-                              "box": [round(float(x0/w),4), round(float(y0/h),4), round(float(x1/w),4), round(float(y1/h),4)]})
+                              "box": [round(float(x0/w),4), round(float(y0/h),4), round(float(x1/w),4), round(float(y1/h),4)],
+                              "landmarks": overlay_landmarks(pts, w, h),
+                              "live": bool(live_ok), "known": bool(known),
+                              "blink_ok": bool(blink_ok), "motion_ok": bool(motion_ok),
+                              "need_blink": need_blink})
 
         for key in list(tracks):
             if key not in used:
                 tracks[key].missed += 1
                 if tracks[key].missed > FRAMES_TO_LOSE: del tracks[key]
-        return {"faces": out_faces, "announcements": announced, "model_ready": face_ready()}
+        snap = status()
+        return {"faces": out_faces, "announcements": announced, "model_ready": face_ready(),
+                "roster": snap["roster"], "session": snap["active"], "count": snap["count"],
+                "mesh_layout": mesh_layout(), "width": w, "height": h,
+                "requires_blink": bool(REQUIRE_BLINK),
+                "live": any(f["live"] for f in out_faces)}
 
     def landmarks(self, raw):
         """Fast landmark-only path: MediaPipe FaceMesh + minimal payload. No DB, no attendance, no recognition."""
@@ -1143,7 +1179,7 @@ class Scanner:
             track.update_motion(centre, size, now)
             track.blink.update(openness(pts), now)
 
-            live_ok = ((not REQUIRE_BLINK) or track.blink.is_live(now)) and track.has_motion(now)
+            live_ok = ((not REQUIRE_BLINK) or track.blink.is_live(now)) and ((not REQUIRE_FACE_MOTION) or track.has_motion(now))
             label, state = "Face", ("live" if live_ok else "checking")
 
             x0, y0 = pts.min(axis=0).astype(int)
@@ -1817,6 +1853,7 @@ class StartIn(BaseModel):
 
 class FrameIn(BaseModel):
     image: str
+    blink: bool = False  # client-side blink hint (from high-FPS in-browser landmarks)
 
 
 class ExcuseIn(BaseModel):
@@ -1880,13 +1917,21 @@ def attendance_status(user: dict = Depends(get_current_user)):
 
 @attendance_router.post("/frame")
 def attendance_frame(data: FrameIn, user: dict = Depends(require_role("admin", "instructor"))):
+    """Recognize + mark attendance (same pipeline as /api/recognize)."""
     if not attendance_active:
         raise HTTPException(status_code=400, detail="No class is running.")
     raw = _b64(data.image)
     try:
-        return scanner.process(user["id"], raw)
+        return scanner.recognize(user["id"], raw, blink_hint=data.blink)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+@attendance_router.post("/frame/reset")
+def attendance_frame_reset(user: dict = Depends(require_role("admin", "instructor"))):
+    """Clear face tracking + blink liveness for this instructor."""
+    scanner.reset(user["id"])
+    return {"ok": True}
 
 
 @attendance_router.get("/sessions")
@@ -2594,7 +2639,17 @@ def _user_from_cookie(request: Request):
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    init_db()
+    # Render may reach the app before the managed Postgres is ready; retry a few
+    # times instead of failing the whole boot.
+    for attempt in range(1, 6):
+        try:
+            init_db()
+            break
+        except Exception as e:
+            print(f"AtClam: database init attempt {attempt}/5 failed: {e}")
+            if attempt == 5:
+                raise
+            time.sleep(2)
     resume()
     try:
         scanner.load()
@@ -2616,10 +2671,11 @@ app.include_router(classes_router)
 app.include_router(attendance_router)
 
 @app.post("/api/recognize")
+@app.post("/recognize")
 def recognize_frame(data: FrameIn, user: dict = Depends(require_role("admin", "instructor"))):
     """Async SFace + attendance, separate from smooth client-side landmarks. Call low-rate; don't await before rendering."""
     raw = _b64(data.image)
-    try: return scanner.recognize(user["id"], raw)
+    try: return scanner.recognize(user["id"], raw, blink_hint=data.blink)
     except ValueError as e: raise HTTPException(status_code=400, detail=str(e))
 
 @app.post("/api/landmarks/frame")

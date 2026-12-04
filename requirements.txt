@@ -5,7 +5,10 @@ bcrypt==5.0.0
 python-dotenv==1.2.1
 psycopg[binary]==3.2.13
 numpy==1.26.4
-opencv-python==4.10.0.84
+# Server-safe OpenCV build (no libGL/X11 needed on Render/Linux). MediaPipe
+# also declares opencv-contrib-python; the Render build command replaces it
+# with this headless build after install.
+opencv-contrib-python-headless==4.10.0.84
 mediapipe==0.10.21
 jinja2==3.1.4
 python-multipart==0.0.20

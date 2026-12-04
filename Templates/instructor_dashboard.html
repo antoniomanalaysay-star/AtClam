@@ -78,8 +78,19 @@
         <canvas id="attendanceCapture" style="display:none"></canvas>
         <div class="camera-overlay"><span class="live-dot off" id="liveDot"></span> <span>Instructor camera</span></div>
       </div>
+      <div class="camera-tools">
+        <label class="camera-tool-label" for="cameraDeviceSelect">Camera</label>
+        <select id="cameraDeviceSelect"><option value="">Default camera</option></select>
+        <button type="button" class="btn btn-outline btn-sm" id="retryCameraBtn">{{ icon('refresh', 14) }} Retry</button>
+      </div>
       <p class="camera-hint" style="margin-top:10px">Uses your device camera. Students are detected one by one; complete the liveness check to mark attendance.</p>
-      <div class="error-banner" id="cameraError" hidden style="margin-top:10px">{{ icon('warning', 16) }}<span id="cameraErrorText"></span></div>
+      <div class="error-banner camera-error" id="cameraError" hidden>
+        <span class="camera-error-icon">{{ icon('warning', 16) }}</span>
+        <div class="camera-error-body">
+          <span id="cameraErrorText"></span>
+          <ul class="camera-diag" id="cameraDiag"></ul>
+        </div>
+      </div>
     </div>
 
     <div class="section-card glass">
